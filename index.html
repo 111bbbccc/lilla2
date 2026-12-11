@@ -1,7 +1,6 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' data: blob:; style-src 'self' 'unsafe-inline'; connect-src 'self' data: blob:; base-uri 'none'; form-action 'none'">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
 <title>Gilla WebXR</title>
@@ -1035,20 +1034,17 @@ function walkSimStep(dt) {
   const camF = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw)), camR = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
   const mv = camF.multiplyScalar(input.y).add(camR.multiplyScalar(input.x));
   const amt = Math.min(1, mv.length()); if (amt > 1e-3) mv.normalize();
-  if (offlineV7.fly(mv, dt)) return;
-  const ground = offlineV7.floor(head, raycast(head, DOWN, walk.head * SIZE + 0.5));
+  const ground = raycast(head, DOWN, walk.head * SIZE + 0.5);
   const grounded = !!ground && clock.t > walk.airUntil;
   const mods = ModMenu.pages().length > 0;
   const wading = typeof COURSE !== 'undefined' && COURSE.wasIn[0];   // DON'T SPLASH's water: you wade, slowly
   const arms = 2 - (MY_TORN.has('armL') ? 1 : 0) - (MY_TORN.has('armR') ? 1 : 0), armK = arms === 2 ? 1 : arms === 1 ? 0.45 : 0;
   const wish = mv.multiplyScalar(armK * (input.run ? 3.3 : 1.8) * (amHunter() ? 1.15 : 1) * amt * (mods && MOD.speed ? 1.5 : 1) * (wading ? 0.45 : 1));
-  offlineV7.boost(wish);
   const change = wish.sub(new THREE.Vector3(v.x, 0, v.z)), accel = (grounded ? 12 : 3) * dt;
   if (change.length() > accel) change.setLength(accel);
   v.x += change.x; v.z += change.z;
   if (grounded) v.y = THREE.MathUtils.clamp((ground.point.y + walk.head * SIZE - head.y) * 10, -3, 3) + CFG.gravity * dt;   // held at standing height (walks up steps)
   if (input.jump && grounded && arms > 0) { v.y = (arms === 1 ? 0.7 : 1) * 4.3 * (mods && MOD.superJump ? 1.6 : 1); walk.airUntil = clock.t + 0.3; }
-  offlineV7.step(grounded, dt);
   input.jump = false;
   moveBody(dt);
   walkAnimate(dt, grounded);
@@ -11561,14 +11557,14 @@ const LOCAL_PAGE = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)
 let SERVER = LOCAL_PAGE ? '' : String(window.GILLA_SERVER || '').trim().replace(/\/+$/, '');
 // the game server's tunnel gets a new address each time it starts: it's kept on gillawebxr.duckdns.org's TXT record
 const SERVER_FALLBACK = SERVER; let serverAt = -1e9, serverAsk = null;
-function findServer() { return Promise.resolve();
+function findServer() {
   if (LOCAL_PAGE) return Promise.resolve();
   if (serverAsk) return serverAsk; if (performance.now() - serverAt < 15000) return Promise.resolve(); serverAt = performance.now();
   return (serverAsk = fetch('https://cloudflare-dns.com/dns-query?name=gillawebxr.duckdns.org&type=TXT', { headers: { accept: 'application/dns-json' }, cache: 'no-store' })
     .then(r => r.json()).then(j => { const t = (j.Answer || []).map(a => String(a.data || '').replace(/"/g, '').trim()).find(x => /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(x)); SERVER = t || SERVER_FALLBACK; })
     .catch(() => { }).finally(() => { serverAsk = null; }));
 }
-
+findServer().then(() => { if (SERVER) fetch(SERVER + '/api/status', { cache: 'no-store' }).catch(() => { }); });
 function deviceId() { try { let d = localStorage.getItem('gilla.device'); if (!/^[0-9a-f]{32}$/.test(d || '')) { d = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''); localStorage.setItem('gilla.device', d); } return d; } catch { return ''; } }
 function ownerKey() { try { const k = localStorage.getItem('gilla.ownerKey') || ''; return /^[0-9a-f]{48}$/.test(k) ? k : ''; } catch { return ''; } }
 const INUSE = { on: false, replaced: false };
@@ -11590,11 +11586,11 @@ function offlineNote(why) {   // (once a minute at most, and only while playing)
 }
 const net = {
   ws: null, open: false,
-  connect() { return;   // (where the server is now first)
+  connect() {   // (where the server is now first)
     if ((this.ws && this.ws.readyState <= 1) || this.finding) return; this.finding = true;
     findServer().then(() => { this.finding = false; this.connectNow(); });
   },
-  connectNow() { return;
+  connectNow() {
     if (this.ws && this.ws.readyState <= 1) return;
     const url = (SERVER ? SERVER.replace(/^http/, 'ws') + '/ws' : (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws') + '?d=' + deviceId() + (ownerKey() ? '&o=' + ownerKey() : '');
     try { this.ws = new WebSocket(url); } catch { return; }
@@ -11668,7 +11664,7 @@ setInterval(() => net.send({ t: 'ping', c: performance.now() }), 3000);
 
 // ===== Teleports (GillaTeleport.To), fall respawn, pits
 let killY = -Infinity, waitingSpawn = true, placing = null;
-function teleport(pos, fwd) { offlineV7.reset();
+function teleport(pos, fwd) {
   guardTeleport(pos);
   placing = { pos: [...pos], fwd: fwd ? [...fwd] : null };
   waitingSpawn = true;
@@ -11725,7 +11721,7 @@ const mainLoop = (time, frame) => {
   if (streamTimer <= 0) { streamTimer = 0.25; streamCells(focus, waitingSpawn); updateAmbience(headWorld()); }
   if (slowTimer <= 0) { slowTimer = 0.5; updateLamps(headWorld()); redrawComputers(); }
   pt('stream+computers');
-  if (offlineV7.flying && !waitingSpawn) { walkSimStep(dt); } else if (debugFly) {
+  if (debugFly) {
     rig.position.set(debugFly[0], debugFly[1] - 1.5, debugFly[2]); rig.quaternion.identity();
     headLocal.set(0, 1.5, 0); headLocalQ.setFromEuler(new THREE.Euler(debugFly[4], debugFly[3], 0, 'YXZ'));
     camera.position.copy(headLocal); camera.quaternion.copy(headLocalQ);
@@ -11757,7 +11753,7 @@ const mainLoop = (time, frame) => {
     hunterStep(dt, xr); thrownStep(); guardMods(); monkeyCarry(xr);
     updateUI(dt);
     const h = headWorld();
-    if (!offlineV7.flying && (h.y < killY || INTER.pits.some(b => inBounds(b, h)))) { inHunt = false; inSplash = false; const s = baseSpawn(); teleport(s.pos, s.fwd); }
+    if (h.y < killY || INTER.pits.some(b => inBounds(b, h))) { inHunt = false; inSplash = false; const s = baseSpawn(); teleport(s.pos, s.fwd); }
   }
   pt('modes+ui');
   if (localApe) {
@@ -11767,7 +11763,6 @@ const mainLoop = (time, frame) => {
     localApe.fingers(myFingers(), dt);
     localApe.face(micStream && !micMuted ? Math.min(1, levelOf(micAnalyser) * 2) : 0, dt);
   }
-  offlineV7.updateEffects(dt);
   pt('myApe');
   driveLittleYou(dt);
   updateMirrors();
@@ -11932,7 +11927,7 @@ async function enterGame() {
   }
   window.gillaBoot.exit(startPlaying);
 }
-function startPlaying() { offlineV7.show();
+function startPlaying() {
   playing = true; entering = false;
   if (localApe) localApe.tiltFollow = MODE === 'vr' ? APE.json.fit.bodyTiltFollow : 0.15;
   if (localApe) localApe.setHeadVisible(false);
@@ -11942,7 +11937,7 @@ function startPlaying() { offlineV7.show();
   const sp = baseSpawn(); teleport(sp.pos, sp.fwd);
   updateLookHint();
 }
-function backToMenu() { offlineV7.hide();
+function backToMenu() {
   playing = false; entering = false;
   VIEW_DIST = 75; camera.far = VIEW_DIST; camera.updateProjectionMatrix(); camera.position.set(0, 1.5, 0);
   $('touch').hidden = true; $('playBtn').disabled = INUSE.on; if (INUSE.on) $('playText').textContent = INUSE.replaced ? 'PLAYING SOMEWHERE ELSE' : 'ACCOUNT IN USE';
@@ -11951,585 +11946,6 @@ function backToMenu() { offlineV7.hide();
 }
 $('playBtn').addEventListener('click', enterGame);
 window.gillaBoot?.onReady(() => { $('playBtn').disabled = INUSE.on; });
-// Loaded inside the saved game's module by offline.cjs.
-const offlineV7 = (() => {
-  if (!['http://127.0.0.1:38717','http://127.0.0.1:8000','http://localhost:8000'].includes(location.origin)) {
-    throw Error('Open the local Gilla game.');
-  }
-  const panel = document.createElement('div');
-  panel.hidden = true;
-  panel.style.cssText = 'position:fixed;right:18px;top:18px;z-index:2147483647;pointer-events:auto';
-  const ui = panel.attachShadow({mode:'open'});
-  const tabs = ['Movement','Visual','OP','Soundboard','Other','Fun'];
-  const toggle = (id, label, hint='', checked=false) => `<label class="row"><span>${label}<small>${hint}</small></span><input type="checkbox" id="${id}" ${checked?'checked':''}></label>`;
-  const slider = (id,label,min,max,step,value,unit='') => `<label class="slider">${label}<output id="${id}Value">${value}${unit}</output><input type="range" id="${id}" min="${min}" max="${max}" step="${step}" value="${value}" data-unit="${unit}"></label>`;
-  ui.innerHTML = `<style>
-    *{box-sizing:border-box} [hidden]{display:none!important}
-    .window{--accent:#b39bff;width:min(465px,calc(100vw - 32px));color:#eeeef4;background:#191a20f7;border:1px solid #51515e;border-radius:9px;box-shadow:0 16px 48px #0008,0 2px 5px #0006;overflow:hidden;font:13px/1.4 "Segoe UI",Arial,sans-serif;color-scheme:dark;text-align:left;letter-spacing:normal}
-    header{display:flex;align-items:center;gap:10px;padding:9px 12px;background:linear-gradient(#34343e,#292931);border-bottom:1px solid #0e0e12;cursor:move;touch-action:none;user-select:none}
-    header b{font-size:16px;letter-spacing:2px}header b em{font:600 11px Consolas,monospace;color:var(--accent);letter-spacing:0}
-    .mark{width:23px;height:23px;border:5px solid var(--accent);border-right-color:transparent;border-radius:6px;transform:rotate(-30deg)}
-    header span{margin-left:auto;color:#c2c4ce;font-size:11px}header span:before{content:'●';color:#75d6a2;margin-right:5px}
-    button,input,select{font:inherit;color:inherit}button,select,input[type=text]{background:#35363f;border:1px solid #555660;border-radius:5px;padding:7px 10px}
-    button{cursor:pointer;box-shadow:inset 0 1px #ffffff0b}button:hover:not(:disabled){background:#494952}button:disabled{opacity:.43;cursor:default}
-    :focus-visible{outline:2px solid var(--accent);outline-offset:1px}
-    header button{padding:0;width:28px;height:26px;font-size:17px}
-    .body{display:grid;grid-template-columns:116px minmax(0,1fr);height:min(434px,calc(100dvh - 126px));min-height:120px}
-    nav{background:#202128;border-right:1px solid #101116;padding:10px 6px;overflow:auto}
-    nav button{display:block;width:100%;text-align:left;padding:10px 8px;background:none;border:0;box-shadow:none;margin-bottom:3px;color:#c6c6d2;font-weight:500}
-    nav button[aria-selected=true]{background:#393346;box-shadow:inset 3px 0 var(--accent);color:#f5efff}
-    section{overflow:auto;padding:12px 15px 16px;scrollbar-width:thin;overscroll-behavior:contain}
-    h3{font-size:11px;font-weight:650;color:var(--accent);letter-spacing:1.2px;text-transform:uppercase;margin:15px 0 6px}h3:first-child{margin-top:0}
-    .row,.slider{display:block;padding:9px 0;border-bottom:1px solid #32323b}
-    .row{display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer}
-    small{display:block;color:#b1b3c0;font-size:11.5px;margin-top:3px}small:empty{display:none}
-    input[type=checkbox]{appearance:none;flex:none;width:31px;height:17px;border-radius:20px;background:#535560;margin:0;cursor:pointer}
-    input[type=checkbox]:before{content:'';display:block;width:11px;height:11px;background:#fff;border-radius:50%;margin:3px}
-    input[type=checkbox]:checked{background:#8764df}input[type=checkbox]:checked:before{transform:translateX(14px)}
-    input[type=range]{display:block;width:100%;height:13px;margin:8px 0 0;accent-color:var(--accent)}
-    input[type=text],select{display:block;width:100%;margin-top:5px}
-    output{float:right;color:#d5c7ff;font:12px Consolas,monospace}
-    section button{width:100%;margin:5px 0}#clip{font-weight:600;border-color:#8064b5;background:#3c3156}
-    #clip[aria-pressed=true]{background:#7652c8;color:white}
-    .grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}.grid button{margin:0;min-height:39px}
-    footer{border-top:1px solid #41414b;padding:7px 12px;color:#c7c7d3;background:#24252c;font-size:11px}
-    #status:empty:after{content:'Insert to fold menu  ·  Drag title bar to move'}
-    #aim{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:5px;height:5px;border-radius:50%;background:#afffe1;box-shadow:0 0 0 1px #111;pointer-events:none}
-    .folded{width:185px}.folded .body,.folded footer,.folded header span{display:none}.folded header button{margin-left:auto}
-    @media(max-width:470px){.body{grid-template-columns:96px minmax(0,1fr)}nav button{padding:9px 4px;font-size:12px}section{padding:10px}}
-    </style>
-    <span id="aim" hidden></span>
-    <div class="window" id="window">
-    <header id="bar"><i class="mark"></i><b>GILLA <em>V7</em></b><span>Offline</span><button id="fold" aria-label="Fold menu" aria-expanded="true">−</button></header>
-    <div class="body"><nav role="tablist" aria-label="Mods" aria-orientation="vertical">${tabs.map((name,i)=>`<button role="tab" id="tab${i}" aria-controls="page${i}" aria-selected="${i===0}">${name}</button>`).join('')}</nav>
-    <section><h3>Flight</h3><button id="clip" aria-pressed="false">Noclip off (N)</button>
-      <small>WASD to fly · E/Q up/down · Shift boost · Ctrl precision</small>
-      ${slider('speed','Flight speed',1,24,1,6,' m/s')}
-      ${toggle('lookFly','Fly where you look','Tilt the camera to climb or dive.')}
-      <button id="back" disabled>Return to flight start</button>
-      <h3>Traversal</h3>
-      ${toggle('grapple','Grapple','Hold Z on a surface. Release to swing.',true)}
-      ${toggle('platform','Air platform','Hold B to place a platform under you.',true)}
-      ${toggle('climb','Wall climb','Hold V facing a wall. Space kicks away.',true)}
-      ${toggle('glide','Glide','Hold Space to slow your fall.')}
-      ${slider('pace','Move speed',1,4,.25,1,'×')}
-      ${slider('power','Jump power',1,2.5,.25,1,'×')}
-      ${toggle('hop','Bunny hop','Hold Space to jump on landing.')}
-      ${toggle('jump','Double jump','Tap Space twice.',true)}
-      ${toggle('dash','Dash','Press X.',true)}
-    </section>
-    <section><h3>Appearance</h3>${toggle('rgb','RGB fur','Cycles your avatar and mirror colors.')}
-      ${slider('cycle','Color cycle',1,12,.5,4,' s')}
-      <h3>Camera</h3>${slider('fov','Field of view',55,110,1,75,'°')}
-      ${toggle('cross','Center dot','Use the dot to aim your grapple.',true)}
-    </section>
-    <section><h3>Checkpoints</h3><button id="savePoint">Save current position</button>
-      <button id="loadPoint" disabled>Return to checkpoint</button><button id="spawn">Return to spawn</button>
-      <small id="point">One checkpoint per session.</small>
-      <h3>Air control</h3>${toggle('infinite','Unlimited jumps','Tap Space in midair.')}
-      ${toggle('moon','Moon gravity','Stay airborne longer after each jump.')}
-    </section>
-    <section><h3>Local soundboard</h3><div class="grid" id="pads"></div>
-      ${slider('volume','Volume',0,100,1,35,'%')}
-      <button id="pick">Load audio file</button><input hidden type="file" id="file" accept="audio/*">
-      <button id="replay" disabled>Play loaded clip</button><button id="stopAudio">Stop audio</button>
-      <small id="audioNote">Plays on this device.</small>
-    </section>
-    <section><h3>Session</h3><div id="stats"></div>
-      <h3>Controls</h3>Insert folds the menu. Drag the title bar to move it.
-      <button id="dock">Dock at top right</button>
-      <button id="defaults">Restore mod defaults</button>
-    </section>
-    <section><h3>Orbit crew</h3>${toggle('bots','Orbit bots','Local animated apes with floating names.')}
-      <label>Bot name<input id="botName" type="text" maxlength="16" value="Orbit"></label>
-      ${slider('count','Bots',1,6,1,3)}
-      ${slider('radius','Orbit radius',1,6,.25,1.75,' m')}
-      ${slider('spin','Orbit speed',0,2,.1,.7,' rad/s')}
-      ${toggle('dance','Dance','Bounce and wave while orbiting.',true)}
-      ${toggle('rainbowNames','Animated rainbow names','',true)}
-    </section>
-    </div><footer><span id="status" role="status"></span></footer></div>`;
-  document.body.append(panel);
-  const get = id => ui.getElementById(id);
-  function selectTab(index) {
-    tabs.forEach((name,i)=>{
-      const tab=get('tab'+i);
-      tab.setAttribute('aria-selected',String(i===index));
-      tab.tabIndex=i===index?0:-1;
-      get('page'+i).hidden=i!==index;
-    });
-  }
-  ui.querySelectorAll('section').forEach((page,i)=>{
-    page.id='page'+i;
-    page.setAttribute('role','tabpanel');
-    page.setAttribute('aria-labelledby','tab'+i);
-    get('tab'+i).onclick=()=>selectTab(i);
-    get('tab'+i).onkeydown=event=>{
-      if (!['ArrowUp','ArrowDown'].includes(event.key)) return;
-      event.preventDefault();
-      const next=(i+(event.key==='ArrowDown'?1:-1)+tabs.length)%tabs.length;
-      selectTab(next);
-      get('tab'+next).focus();
-    };
-  });
-  selectTab(0);
-  function place(x,y) {
-    panel.style.right='auto';
-    panel.style.left=Math.max(0,Math.min(x,innerWidth-panel.offsetWidth))+'px';
-    panel.style.top=Math.max(0,Math.min(y,innerHeight-panel.offsetHeight))+'px';
-  }
-  function fit(){if(!panel.hidden)place(panel.offsetLeft,panel.offsetTop);}
-  window.addEventListener('resize',fit);
-  get('dock').onclick=()=>{panel.style.left='auto';panel.style.right='18px';panel.style.top='18px';};
-  get('bar').onpointerdown=event=>{
-    if(event.target===get('fold')||event.button!==0)return;
-    const dx=event.clientX-panel.offsetLeft,dy=event.clientY-panel.offsetTop;
-    get('bar').setPointerCapture(event.pointerId);
-    get('bar').onpointermove=e=>place(e.clientX-dx,e.clientY-dy);
-  };
-  get('bar').onlostpointercapture=()=>{get('bar').onpointermove=null;};
-  get('fold').onclick=()=>{
-    const folded=get('window').classList.toggle('folded');
-    get('fold').textContent=folded?'+':'−';
-    get('fold').setAttribute('aria-expanded',String(!folded));
-    get('fold').setAttribute('aria-label',folded?'Expand menu':'Fold menu');
-    fit();
-  };
-  for(const range of ui.querySelectorAll('input[type=range]')){
-    range.oninput=()=>{get(range.id+'Value').textContent=range.value+range.dataset.unit;};
-  }
-  let flying = false;
-  let origin = null;
-  let extraJump = false;
-  let jumpPressed = false;
-  let dashPressed = false;
-  let nextDash = 0;
-  const allowed = () => playing && MODE === 'pc' && !renderer.xr.isPresenting && !net.open;
-  let checkpoint=null;
-  const flightVelocity=new THREE.Vector3();
-  const bots=[];
-  let phase=0, lastStats=performance.now(), frames=0, rgbActive=false;
-  const orbitDirection = new THREE.Vector3();
-  const furColor = new THREE.Color();
-  function disposeLabel(label) {
-    label.removeFromParent();
-    label.material.map.dispose();
-    label.material.dispose();
-  }
-  function removeBot(){
-    const bot=bots.pop();
-    bot.ape.root.removeFromParent();
-    bot.ape.fur.dispose();
-    for(const mesh of bot.ape.meshes) mesh.skeleton?.dispose();
-    disposeLabel(bot.label);
-  }
-  function botLabel(index){
-    const text=get('botName').value.trim()||'Orbit';
-    const label=nameSprite(text+' '+(index+1),'');
-    label.scale.multiplyScalar(1.65);
-    scene.add(label);
-    return label;
-  }
-  get('botName').onchange=()=>{
-    bots.forEach((bot,i)=>{
-      disposeLabel(bot.label);
-      bot.label=botLabel(i);
-    });
-  };
-  function updateBots(dt){
-    const count=get('bots').checked?Number(get('count').value):0;
-    if(count && !bots.length) phase=yaw+Math.PI;
-    while(bots.length>count)removeBot();
-    while(bots.length<count){
-      const ape=new Ape('#967aff');
-      scene.add(ape.root);
-      bots.push({ape,label:botLabel(bots.length),head:new THREE.Vector3(),rotation:new THREE.Quaternion(),
-        hands:[0,1].map(()=>({pos:new THREE.Vector3(),quat:new THREE.Quaternion()}))});
-    }
-    if(!count)return;
-    phase+=dt*Number(get('spin').value);
-    const center=headWorld(),radius=Number(get('radius').value);
-    const dance=get('dance').checked;
-    bots.forEach((bot,i)=>{
-      const angle=phase+2*Math.PI*i/count;
-      const beat=clock.t*4+i*1.7;
-      // Shorten the orbit near walls so the apes stay visible indoors.
-      orbitDirection.set(Math.sin(angle),0,Math.cos(angle));
-      const wall=raycast(center,orbitDirection,radius+.3);
-      const distance=wall ? Math.max(.6,wall.distance-.3) : radius;
-      bot.head.copy(center).addScaledVector(orbitDirection,distance);
-      if(dance)bot.head.y+=.24*Math.abs(Math.sin(beat));
-      bot.rotation.setFromAxisAngle(UP,angle);
-      bot.hands.forEach((hand,j)=>{
-        const side=j?1:-1;
-        hand.pos.set(side*(.37+.12*Math.sin(beat)),dance?.05+.32*Math.sin(beat*side):-.48,-.21);
-        hand.pos.applyQuaternion(bot.rotation).add(bot.head);
-        hand.quat.copy(bot.rotation);
-      });
-      bot.ape.drive(bot.head,bot.rotation,bot.hands,dt);
-      const hue=(clock.t/Number(get('cycle').value)+i/count)%1;
-      furColor.setHSL(hue,.83,.58);
-      bot.ape.setColor('#'+furColor.getHexString());
-      if(get('rainbowNames').checked)bot.label.material.color.copy(furColor);
-      else bot.label.material.color.set(0xffffff);
-      bot.label.position.copy(bot.head);
-      bot.label.position.y+=.45+.045*Math.sin(beat);
-    });
-  }
-
-  const volume=audio.createGain();
-  volume.connect(audio.destination);
-  const updateVolume=()=>{volume.gain.value=Number(get('volume').value)/100;};
-  get('volume').addEventListener('input',updateVolume);
-  updateVolume();
-  const sounds=new Set();
-  let clip=null,loadId=0;
-  function playSound(source,output,start,end){
-    sounds.add(source);
-    source.onended=()=>{sounds.delete(source);source.disconnect();if(output!==volume)output.disconnect();};
-    source.connect(output);
-    source.start(start);
-    if(end)source.stop(end);
-  }
-  function stopSounds(){
-    for(const source of sounds)source.stop();
-    sounds.clear();
-  }
-  const tones=[
-    ['Arcade jump','square',180,800,.18],['Coin','sine',800,1550,.22],
-    ['Boing','triangle',90,510,.44],['Bass drop','sine',240,36,.8],
-    ['Chirp','sine',480,2200,.14],['Warp','sawtooth',950,70,.48]
-  ];
-  for(const [name,type,from,to,duration] of tones){
-    const button=document.createElement('button');
-    button.textContent=name;
-    button.onclick=async()=>{
-      await audio.resume();
-      stopSounds();
-      const start=audio.currentTime,end=start+duration;
-      const osc=audio.createOscillator(),envelope=audio.createGain();
-      osc.type=type;
-      osc.frequency.setValueAtTime(from,start);
-      osc.frequency.exponentialRampToValueAtTime(to,end);
-      envelope.gain.setValueAtTime(0,start);
-      envelope.gain.linearRampToValueAtTime(.35,start+.009);
-      envelope.gain.exponentialRampToValueAtTime(.001,end);
-      envelope.connect(volume);
-      playSound(osc,envelope,start,end);
-    };
-    get('pads').append(button);
-  }
-  get('stopAudio').onclick=stopSounds;
-  get('pick').onclick=()=>get('file').click();
-  get('file').onchange=async()=>{
-    const file=get('file').files[0];
-    if(!file)return;
-    const id=++loadId;
-    get('replay').disabled=true;
-    get('audioNote').textContent='Loading clip…';
-    try{
-      const decoded=await audio.decodeAudioData(await file.arrayBuffer());
-      if(id!==loadId)return;
-      clip=decoded;
-      get('replay').disabled=false;
-      get('audioNote').textContent=file.name;
-    }catch{
-      if(id===loadId)get('audioNote').textContent='Choose a playable audio file.';
-    }
-  };
-  get('replay').onclick=async()=>{
-    if(!clip)return;
-    await audio.resume();
-    stopSounds();
-    const source=audio.createBufferSource();
-    source.buffer=clip;
-    playSound(source,volume,audio.currentTime);
-  };
-
-  function clearBody(){
-    const head=headWorld();
-    if(!areaReady(head)||bodySplit())return false;
-    return WALK_BODY.every(([offset,radius])=>{
-      const center=head.clone();
-      center.y+=offset;
-      const hit=closest(center,radius);
-      return !hit||hit.distance>=radius-.002;
-    });
-  }
-  get('savePoint').onclick=()=>{
-    if(!allowed()||waitingSpawn||!clearBody()){
-      get('point').textContent='Move into open space and try again.';
-      return;
-    }
-    checkpoint={pos:rig.position.toArray(),direction:forward().toArray()};
-    get('loadPoint').disabled=false;
-    get('point').textContent='Saved at '+checkpoint.pos.map(n=>n.toFixed(1)).join(', ');
-  };
-  get('loadPoint').onclick=()=>{if(allowed()&&checkpoint)teleport(checkpoint.pos,checkpoint.direction);};
-  get('spawn').onclick=()=>{if(allowed()){const spawn=baseSpawn();teleport(spawn.pos,spawn.fwd);}};
-  get('defaults').onclick=()=>{
-    if(flying)setFlight(false);
-    stopSounds();
-    for(const field of ui.querySelectorAll('input')){
-      if(field.type==='checkbox')field.checked=field.defaultChecked;
-      else if(field.type!=='file')field.value=field.defaultValue;
-      if(field.type==='range')field.dispatchEvent(new Event('input'));
-    }
-    get('botName').onchange();
-    updateAim();
-  };
-  function updateAim(){get('aim').hidden=flying||!get('cross').checked;}
-  function updateEffects(dt){
-    if(!allowed()||!localApe)return;
-    if(get('rgb').checked){
-      const color=furColor.setHSL((clock.t/Number(get('cycle').value))%1,.9,.52);
-      setLocalColor('#'+color.getHexString());
-      rgbActive=true;
-    }else if(rgbActive){
-      setLocalColor(colorHex());
-      rgbActive=false;
-    }
-    const fov=Number(get('fov').value);
-    if(camera.fov!==fov){camera.fov=fov;camera.updateProjectionMatrix();}
-    updateBots(dt);
-    frames++;
-    const now=performance.now();
-    if(now-lastStats>=500){
-      get('stats').textContent=Math.round(1000*frames/(now-lastStats))+' FPS  ·  Position '+rig.position.toArray().map(v=>v.toFixed(1)).join(', ');
-      lastStats=now;
-      frames=0;
-    }
-  }
-
-  const pad = new THREE.Mesh(
-    new THREE.BoxGeometry(1.6, 0.06, 1.6),
-    new THREE.MeshBasicMaterial({ color: 0x53ffbf, transparent: true, opacity: 0.55, depthWrite: false })
-  );
-  const rope = new THREE.Line(
-    new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3()]),
-    new THREE.LineBasicMaterial({ color: 0x84ffcf })
-  );
-  rope.frustumCulled = false;
-  pad.visible = rope.visible = false;
-  scene.add(pad, rope);
-  let anchor = null;
-  let ropeLength = 0;
-  let climbAfter = 0;
-  const forward = () => new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
-  function releaseTools() {
-    anchor = null;
-    pad.visible = rope.visible = false;
-    jumpPressed = dashPressed = false;
-    get('status').textContent = '';
-  }
-
-  function grapple(dt, velocity) {
-    if (!get('grapple').checked || !keys.has('KeyZ')) {
-      if (get('status').textContent) get('status').textContent = '';
-      anchor = null;
-      rope.visible = false;
-      return;
-    }
-    const head = headWorld();
-    const rotation = headWorldQ();
-    if (!anchor) {
-      const hit = raycast(head, new THREE.Vector3(0, 0, -1).applyQuaternion(rotation), 24);
-      if (!hit) {
-        if (!get('status').textContent) get('status').textContent = 'Aim at a surface within 24 m.';
-        return;
-      }
-      anchor = hit.point;
-      ropeLength = hit.distance;
-      get('status').textContent = 'Grappling';
-    }
-    const hand = new THREE.Vector3(0.18, -0.17, -0.35).applyQuaternion(rotation).add(head);
-    const points = rope.geometry.attributes.position;
-    points.setXYZ(0, hand.x, hand.y, hand.z);
-    points.setXYZ(1, anchor.x, anchor.y, anchor.z);
-    points.needsUpdate = true;
-    rope.visible = true;
-    const pull = anchor.clone().sub(head);
-    const distance = pull.length();
-    ropeLength = Math.max(0.85, ropeLength - 7 * dt);
-    if (distance <= ropeLength) return;
-    pull.normalize();
-    // Pull along the rope and preserve sideways momentum for swinging.
-    const targetSpeed = Math.min(12, (distance - ropeLength) * 9);
-    const impulse = Math.min(38 * dt, Math.max(0, targetSpeed - velocity.dot(pull)));
-    velocity.addScaledVector(pull, impulse);
-    if (velocity.y > 0.1) walk.airUntil = clock.t + 0.12;
-  }
-
-  function climb(velocity) {
-    if (!get('climb').checked || !keys.has('KeyV') || clock.t < climbAfter) return;
-    const hit = raycast(headWorld(), forward(), 0.85);
-    if (!hit || Math.abs(hit.normal.y) > 0.45) return;
-    walk.airUntil = clock.t + 0.15;
-    if (jumpPressed) {
-      velocity.copy(hit.normal).multiplyScalar(5);
-      velocity.y = 5 * Number(get('power').value);
-      climbAfter = clock.t + 0.32;
-    } else {
-      velocity.y = 3.5;
-    }
-  }
-
-  function setFlight(enabled, checkExit=true) {
-    if (enabled && (!allowed() || waitingSpawn)) return;
-    const returnHome = flying && !enabled && checkExit && !clearBody();
-    if (enabled) origin = rig.position.clone();
-    releaseTools();
-    flying = enabled;
-    flightVelocity.set(0,0,0);
-    updateAim();
-    gorilla.velocity.set(0, 0, 0);
-    input.jump = jumpPressed = dashPressed = extraJump = false;
-    walk.fresh = true;
-    walk.deep = 0;
-    walk.safeOk = false;
-    walk.airUntil = 0;
-    get('clip').setAttribute('aria-pressed', String(flying));
-    get('clip').textContent = flying ? 'Noclip on (N)' : 'Noclip off (N)';
-    get('back').disabled = !origin;
-    get('status').textContent = flying ? 'Noclip active  ·  N to land in open space' : '';
-    if(returnHome){
-      teleport(origin.toArray());
-      get('status').textContent='Exit blocked. Returned to flight start.';
-    }
-  }
-  get('cross').onchange = updateAim;
-  get('clip').onclick = () => setFlight(!flying);
-  get('back').onclick = () => {
-    if (!origin || !allowed()) return;
-    setFlight(false,false);
-    teleport(origin.toArray());
-  };
-  for (const type of ['pointerdown', 'mousedown', 'click']) {
-    ui.addEventListener(type, event => event.stopPropagation());
-  }
-  ui.addEventListener('click', event => {
-    if(event.target.type!=='text')event.target.blur();
-  });
-  ui.addEventListener('pointerup',event=>{if(event.target.type==='range')event.target.blur();});
-  ui.addEventListener('keydown', event => {
-    event.stopPropagation();
-    if(event.target.type==='text' && event.key==='Enter')event.target.blur();
-  });
-  window.addEventListener('keydown', event => {
-    if(!allowed() || event.target===panel && ui.activeElement?.type==='text')return;
-    if(event.code==='Insert'&&!event.repeat){
-      event.preventDefault();
-      get('fold').click();
-      ui.activeElement?.blur();
-    }
-    if(flying && ['KeyE','KeyQ','Space','ControlLeft','ControlRight'].includes(event.code)){
-      event.preventDefault();
-      event.stopImmediatePropagation();
-      keys.add(event.code);
-    }
-  },true);
-  window.addEventListener('keydown', event => {
-    if (!allowed() || event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (event.target.closest?.('input,textarea,select,[contenteditable=true]')) return;
-    if (event.code === 'KeyN') setFlight(!flying);
-    if (event.code === 'Space') jumpPressed = true;
-    if (event.code === 'KeyX') dashPressed = true;
-  });
-  window.addEventListener('blur',()=>{releaseTools();flightVelocity.set(0,0,0);});
-
-  return {
-    show() {
-      panel.hidden = MODE !== 'pc';
-      lastStats=performance.now();
-      frames=0;
-      updateAim();
-    },
-    hide() {
-      panel.hidden = true;
-      releaseTools();
-      stopSounds();
-      while(bots.length)removeBot();
-      if(rgbActive){setLocalColor(colorHex());rgbActive=false;}
-    },
-    reset() {
-      if (flying) setFlight(false,false);
-      releaseTools();
-      extraJump = false;
-      nextDash = climbAfter = 0;
-    },
-    updateEffects,
-    get flying(){return flying && allowed();},
-    fly(direction, dt) {
-      if (!flying || !allowed()) return false;
-      if(get('lookFly').checked){
-        direction.set(input.x,0,-input.y).applyQuaternion(headWorldQ());
-      }
-      direction.y += Number(keys.has('KeyE')||keys.has('Space')) - Number(keys.has('KeyQ'));
-      const slow=keys.has('ControlLeft')||keys.has('ControlRight');
-      const fast=keys.has('ShiftLeft');
-      const multiplier = slow ? 0.2 : fast ? 2 : 1;
-      const speed = Number(get('speed').value) * multiplier;
-      if(direction.lengthSq()){
-        flightVelocity.lerp(direction.normalize().multiplyScalar(speed),1-Math.exp(-20*dt));
-      }else{
-        flightVelocity.set(0,0,0);
-      }
-      rig.position.addScaledVector(flightVelocity,dt);
-      gorilla.velocity.set(0, 0, 0);
-      input.jump = jumpPressed = dashPressed = false;
-      walkAnimate(dt, false);
-      return true;
-    },
-    floor(head, ground) {
-      if (!allowed() || !get('platform').checked || !keys.has('KeyB')) {
-        pad.visible = false;
-        return ground;
-      }
-      const feet = head.y - walk.head * SIZE;
-      if (!pad.visible) {
-        pad.position.set(head.x, feet - 0.03, head.z);
-        pad.visible = true;
-        gorilla.velocity.y = 0;
-        walk.airUntil = 0;
-      }
-      const top = pad.position.y + 0.03;
-      if (Math.abs(head.x - pad.position.x) > 0.8 || Math.abs(head.z - pad.position.z) > 0.8 ||
-          feet < top - 0.12 || feet > top + 0.5 || (ground && ground.point.y >= top)) return ground;
-      return { point: new THREE.Vector3(head.x, top, head.z) };
-    },
-    boost(wish) {
-      if (!allowed()) return;
-      wish.multiplyScalar(Number(get('pace').value));
-      if (get('hop').checked && keys.has('Space')) input.jump = true;
-    },
-    step(grounded, dt) {
-      if (!allowed()) return;
-      const velocity = gorilla.velocity;
-      const power = Number(get('power').value);
-      if (grounded) extraJump = true;
-      if (grounded && input.jump && walk.airUntil > clock.t) velocity.y *= power;
-      if (!grounded && jumpPressed && (get('infinite').checked || (extraJump && get('jump').checked))) {
-        velocity.y = 4.3 * power;
-        walk.airUntil = clock.t + 0.3;
-        extraJump = false;
-      }
-      if(!grounded && get('moon').checked)velocity.y+=CFG.gravity*dt*.7;
-      if (dashPressed && get('dash').checked && clock.t >= nextDash) {
-        const direction = new THREE.Vector3(input.x, 0, -input.y);
-        if (direction.lengthSq()) direction.normalize().applyAxisAngle(UP, yaw);
-        else direction.copy(forward());
-        velocity.x = direction.x * 7;
-        velocity.z = direction.z * 7;
-        nextDash = clock.t + 1;
-      }
-      if (get('glide').checked && keys.has('Space')) velocity.y = Math.max(velocity.y, -1.1);
-      climb(velocity);
-      grapple(dt, velocity);
-      jumpPressed = dashPressed = false;
-    }
-  };
-})();
-
 setupTouch();
 preloadMap();
 </script>
