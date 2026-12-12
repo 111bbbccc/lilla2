@@ -1052,7 +1052,7 @@ function walkSimStep(dt) {
   v.x += change.x; v.z += change.z;
   if (grounded) v.y = THREE.MathUtils.clamp((ground.point.y + walk.head * SIZE - head.y) * 10, -3, 3) + CFG.gravity * dt;   // held at standing height (walks up steps)
   if (input.jump && grounded && arms > 0) { v.y = (arms === 1 ? 0.7 : 1) * 4.3 * friendsUI.jump() * (mods && MOD.superJump ? 1.6 : 1); walk.airUntil = clock.t + 0.3; }
-  friendsUI.step();
+  friendsUI.step(grounded, dt);
   input.jump = false;
   moveBody(dt);
   walkAnimate(dt, grounded);
@@ -11949,13 +11949,17 @@ const friendsUI = (() => {
   const ui = host.attachShadow({ mode: 'open' });
   ui.innerHTML = `
     <style>
-      :host{color:#eee;font:14px system-ui} *{box-sizing:border-box} [hidden]{display:none!important}
+      @import url("https://fonts.googleapis.com/css2?family=Noto+Sans+Mono:wght@400;600;700&display=swap");
+      :host{color:#eee;font:13px "Noto Sans Mono",monospace} *{box-sizing:border-box} [hidden]{display:none!important}
+      #ownerTag{display:inline-block;background:#422f10;color:#ffdc7b;border:1px solid #a77924;border-radius:5px;padding:5px;font-weight:700}
       button,input{font:inherit;color:inherit;background:#29293b;border:1px solid #686584;border-radius:5px;padding:6px}
       button{cursor:pointer}.panel{width:min(310px,85vw);max-height:75vh;overflow:auto;margin-top:5px;padding:12px;background:#181825f5;border:1px solid #7565ad;border-radius:8px}
       form,label,p{margin:6px 0}label{display:block}input[type=range]{width:120px;vertical-align:middle}.row{display:flex;gap:5px}.row input{min-width:0;flex:1}
       small{display:block;color:#d3c6ff}hr{border:0;border-top:1px solid #554a75}h3{margin:4px 0}
     </style>
     <button id="toggle" type="button">Friends & Settings</button>
+    <button id="ownerButton" type="button" hidden>Owner Menu</button>
+    <span id="ownerTag" hidden>OWNER</span>
     <div class="panel" id="panel" hidden>
       <h3>Friends server</h3><small id="status" role="status">Connecting…</small>
       <form id="join" class="row"><input id="room" maxlength="8" placeholder="Room code" aria-label="Room code" autocomplete="off" required><button>Join</button></form>
@@ -11981,9 +11985,14 @@ const friendsUI = (() => {
         <label>Movement speed <input id="speed" type="range" min="1" max="5" value="1" step=".25"></label>
         <label>Jump power <input id="jump" type="range" min="1" max="3" value="1" step=".25"></label>
         <label><input id="glide" type="checkbox"> Glide while holding Space</label>
+        <label><input id="moon" type="checkbox"> Low gravity</label>
+        <label><input id="hover" type="checkbox"> Hover while holding H</label>
+        <label><input id="dash" type="checkbox"> Dash with X</label>
         <label><input id="rainbow" type="checkbox"> Rainbow fur</label>
         <label>Camera FOV <input id="fov" type="range" min="55" max="110" value="75"></label>
         <button id="spawn" type="button">Return to spawn</button>
+        <button id="savePoint" type="button">Save checkpoint</button>
+        <button id="returnPoint" type="button" disabled>Return to checkpoint</button>
         <button id="logout" type="button">Lock owner menu</button>
       </div>
     </div>`;
@@ -11991,6 +12000,7 @@ const friendsUI = (() => {
   const get = id => ui.getElementById(id);
   const ownerStorage = 'lilla2.owner.session';
   let authorized = false, rainbow = false, flightStart = null;
+  let checkpoint = null, dashReady = 0, dashPending = false;
   const graphicsKey = 'lilla2.graphics.v1';
   function applyGraphics() {
     const distance = Number(get('distance').value);
@@ -12042,6 +12052,8 @@ const friendsUI = (() => {
     authorized = ok;
     get('tools').hidden = !ok;
     get('claim').hidden = ok;
+    get('ownerButton').hidden = !ok;
+    get('ownerTag').hidden = !ok;
     if (!ok) {
       stopFlight(true);
       if (rainbow) setLocalColor(colorHex());
@@ -12054,6 +12066,7 @@ const friendsUI = (() => {
     get('fur').value = colorHex();
     get('panel').hidden = !get('panel').hidden;
   };
+  get('ownerButton').onclick = () => { get('owner').hidden = !get('owner').hidden; };
   function enterRoom(code) {
     joinRoom(code.trim().toUpperCase());
     get('status').textContent = 'Joining room…';
@@ -12082,22 +12095,34 @@ const friendsUI = (() => {
     stopFlight(false);
     const spawn = baseSpawn(); teleport(spawn.pos, spawn.fwd);
   };
+  get('savePoint').onclick = () => {
+    if (!active() || waitingSpawn || flightStart) return;
+    checkpoint = rig.position.toArray();
+    get('returnPoint').disabled = false;
+  };
+  get('returnPoint').onclick = () => {
+    if (!active() || !checkpoint) return;
+    stopFlight(false);
+    teleport(checkpoint);
+  };
   get('logout').onclick = () => {
     try { localStorage.removeItem(ownerStorage); } catch {}
     setOwner(false);
+    net.send({ t: 'ownerRelease' });
     get('ownerStatus').textContent = 'Owner menu locked.';
   };
   for (const type of ['keydown', 'keyup', 'mousedown', 'pointerdown', 'click']) {
     ui.addEventListener(type, event => event.stopPropagation());
   }
   window.addEventListener('keydown', event => {
-    if (event.altKey && event.shiftKey && event.code === 'KeyO' && !event.repeat) {
+    if (!authorized && event.altKey && event.shiftKey && event.code === 'KeyO' && !event.repeat) {
       event.preventDefault();
       get('owner').hidden = !get('owner').hidden;
       if (!get('owner').hidden && !authorized) get('code').focus();
     }
   }, true);
   window.addEventListener('keydown', event => {
+    if (active() && get('dash').checked && event.code === 'KeyX' && !event.repeat) dashPending = true;
     if (!playing || MODE !== 'pc' || renderer.xr.isPresenting || !['ROOM', 'COLOR'].includes(OS_PAGES[os.page])) return;
     if (event.ctrlKey || event.metaKey || event.altKey || event.repeat || event.target.closest?.('input,textarea,button,[contenteditable]')) return;
     if (/^Digit[0-9]$/.test(event.code) || /^Numpad[0-9]$/.test(event.code)) osKey(event.code.slice(-1));
@@ -12113,17 +12138,27 @@ const friendsUI = (() => {
     },
     disconnect() {
       if (authorized) setOwner(false);
+      dashPending = false;
       get('status').textContent = 'Disconnected. Retrying…';
       get('roomList').textContent = '';
     },
     message(m) {
       if (m.t === 'friendsOwner') {
         if (m.ok && m.token) {
-          try { localStorage.setItem(ownerStorage, m.token); }
+          try {
+            localStorage.setItem(ownerStorage, m.token);
+            sessionStorage.setItem('lilla2.openOwner', '1');
+          }
           catch { setOwner(true); get('ownerStatus').textContent = 'Owner active for this session.'; return true; }
           location.reload();
         } else {
           setOwner(m.ok === true);
+          if (m.ok) try {
+            if (sessionStorage.getItem('lilla2.openOwner')) {
+              sessionStorage.removeItem('lilla2.openOwner');
+              get('owner').hidden = false;
+            }
+          } catch {}
           get('ownerStatus').textContent = m.ok ? 'Owner verified.' : m.reason || 'Enter the owner code.';
         }
         return true;
@@ -12148,8 +12183,17 @@ const friendsUI = (() => {
     },
     speed() { return active() ? Number(get('speed').value) : 1; },
     jump() { return active() ? Number(get('jump').value) : 1; },
-    step() {
+    step(grounded, dt) {
       if (!active()) return;
+      if (!grounded && get('moon').checked) gorilla.velocity.y += CFG.gravity * dt * 0.7;
+      if (get('hover').checked && keys.has('KeyH')) gorilla.velocity.y = CFG.gravity * dt;
+      if (dashPending && performance.now() >= dashReady) {
+        const direction = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
+        gorilla.velocity.x = direction.x * 12;
+        gorilla.velocity.z = direction.z * 12;
+        dashReady = performance.now() + 850;
+      }
+      dashPending = false;
       if (get('glide').checked && keys.has('Space')) gorilla.velocity.y = Math.max(-1.1, gorilla.velocity.y);
     },
     visuals() {
