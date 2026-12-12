@@ -69,7 +69,8 @@ function broadcast(message, except) {
 function publicProfile(peer) {
   return {
     id: peer.id, name: peer.name, color: peer.color, muted: peer.muted,
-    title: peer.owner ? 'OWNER' : playerRoles.get(peer.device) || '', bot: peer.bot === true
+    title: peer.owner ? 'OWNER' : playerRoles.get(peer.device) || '',
+    bot: peer.bot === true, rgb: peer.rgb === true
   };
 }
 function listPlayers(peer) {
@@ -96,6 +97,11 @@ function ownerAction(peer, message) {
   if (!peer.owner || !peers.has(peer.id)) return send(peer.ws, { t: 'ownerResult', text: 'Join the room as Owner first.' });
   const result = text => send(peer.ws, { t: 'ownerResult', text });
   if (message.t === 'ownerRoster') return listPlayers(peer);
+  if (message.t === 'ownerStyle') {
+    peer.rgb = message.rgb === true;
+    broadcast({ t: 'profile', ...publicProfile(peer) });
+    return;
+  }
   if (message.t === 'ownerBots') {
     if (!Number.isInteger(message.count) || message.count < 0 || message.count > 6) return;
     if (message.count && !peer.pose) return result('Move in the room before spawning bots.');
@@ -103,9 +109,14 @@ function ownerAction(peer, message) {
     if (message.count > available) return result('This room has a six-bot limit.');
     removeBots(peer.id);
     const name = typeof message.name === 'string' ? message.name.replace(/[^a-z0-9 _-]/gi, '').trim().slice(0, 12) : '';
+    const movement = ['orbit', 'dance', 'line', 'still'].includes(message.movement) ? message.movement : 'orbit';
+    const hands = ['rest', 'wave', 'fast', 'random'].includes(message.hands) ? message.hands : 'wave';
+    const bounded = (value, min, max, fallback) => Number.isFinite(value) ? Math.min(max, Math.max(min, value)) : fallback;
+    const color = typeof message.color === 'string' && /^#[\da-f]{6}$/i.test(message.color) ? message.color : '#a16aff';
     for (let i = 0; i < message.count; i++) {
-      const bot = { id: nextBotId--, name: (name || 'Orbit') + ' ' + (i + 1),
-        color: ['#a16aff', '#4fd9ca', '#ffbf75'][i % 3], muted: true, bot: true,
+      const bot = { id: nextBotId--, name: (name || 'Orbit') + (message.count > 1 ? ' ' + (i + 1) : ''),
+        color, rgb: message.rgb === true, muted: true, bot: true, movement, hands, index: i,
+        speed: bounded(message.speed, 0.25, 4, 1), radius: bounded(message.radius, 1, 6, 2.6),
         ownerId: peer.id, angle: i * Math.PI * 2 / message.count };
       bots.set(bot.id, bot);
       broadcast({ t: 'join', ...publicProfile(bot) });
@@ -204,10 +215,11 @@ sockets.on('connection', (ws, req) => {
     if (!message || typeof message !== 'object') return;
     const ban = activeBan(device);
     if (ban) return blockPeer(peer, ban);
-    if (['ownerRoster', 'ownerRole', 'ownerBan', 'ownerUnban', 'ownerBots'].includes(message.t)) return ownerAction(peer, message);
+    if (['ownerRoster', 'ownerRole', 'ownerBan', 'ownerUnban', 'ownerBots', 'ownerStyle'].includes(message.t)) return ownerAction(peer, message);
     if (message.t === 'ownerRelease') {
       removeBots(peer.id);
       peer.owner = false;
+      peer.rgb = false;
       if (peers.has(peer.id)) broadcast({ t: 'profile', ...publicProfile(peer) }, peer);
       return send(ws, { t: 'friendsOwner', ok: false });
     }
@@ -216,7 +228,7 @@ sockets.on('connection', (ws, req) => {
       const signature = ownerSignature(device);
       if (message.t === 'ownerAuth') {
         peer.owner = equal(message.token, signature);
-        if (!peer.owner) removeBots(peer.id);
+        if (!peer.owner) { removeBots(peer.id); peer.rgb = false; }
         if (peers.has(peer.id)) broadcast({ t: 'profile', ...publicProfile(peer) }, peer);
         return send(ws, { t: 'friendsOwner', ok: peer.owner });
       }
@@ -269,14 +281,24 @@ setInterval(() => {
   for (const bot of bots.values()) {
     const center = peers.get(bot.ownerId)?.pose?.h;
     if (!center) continue;
-    const angle = time * 0.8 + bot.angle;
-    const x = center[0] + Math.sin(angle) * 2.6;
-    const y = center[1] + Math.sin(time * 4 + bot.angle) * 0.18;
-    const z = center[2] + Math.cos(angle) * 2.6;
+    const live = time * bot.speed;
+    const angle = (bot.movement === 'orbit' ? live * 0.8 : 0) + bot.angle;
+    const dancing = bot.movement === 'dance' || bot.movement === 'orbit';
+    const x = center[0] + (bot.movement === 'line' ? (bot.index - 2.5) * 1.1 : Math.sin(angle) * bot.radius);
+    const y = center[1] + (dancing ? Math.sin(live * 4 + bot.angle) * 0.18 : 0);
+    const z = center[2] + (bot.movement === 'line' ? -bot.radius : Math.cos(angle) * bot.radius);
     const q = [0, Math.sin(angle / 2), 0, Math.cos(angle / 2)];
     const h = [x, y, z, ...q];
-    const l = [x - 0.35, y - 0.25 + Math.sin(time * 5) * 0.28, z, ...q];
-    const r = [x + 0.35, y - 0.25 - Math.sin(time * 5) * 0.28, z, ...q];
+    const hand = side => {
+      if (bot.hands === 'rest') return [x + side * .32, y - .44, z, ...q];
+      const phase = live * (bot.hands === 'wave' ? 5 : 17) + bot.angle + side;
+      if (bot.hands === 'random') {
+        return [x + side * .34 + Math.sin(phase * 3.17) * .32, y - .2 + Math.cos(phase * 1.43) * .41,
+          z + Math.sin(phase * 2.71) * .45, ...q];
+      }
+      return [x + side * (.35 + Math.cos(phase) * .12), y - .25 + Math.sin(phase) * .32, z, ...q];
+    };
+    const l = hand(-1), r = hand(1);
     broadcast({ t: 'state', id: bot.id, s: { h, l, r } });
   }
 }, 125).unref();

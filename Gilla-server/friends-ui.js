@@ -13,6 +13,9 @@ const friendsUI = (() => {
       #toggle[aria-expanded=true] span{transform:rotate(180deg)}
       .tabs{display:flex;flex-wrap:wrap;gap:4px;margin:8px 0}
       .tabs button{padding:5px}.tabs [aria-selected=true]{background:#7055b4;color:#fff}
+      .players{display:grid;gap:4px;max-height:160px;overflow:auto}
+      .players button{text-align:left}.players [aria-pressed=true]{border-color:#c2a7ff;background:#504071}
+      .quick{display:flex;flex-wrap:wrap;gap:4px;margin:5px 0}.quick button{padding:4px;font-size:12px}
       #banScreen{position:fixed;inset:0;display:grid;place-items:center;text-align:center;padding:22px;background:radial-gradient(circle,#820f18,#190006 72%);z-index:2147483647}
       #banScreen img{display:block;width:min(220px,42vw);height:auto;filter:grayscale(1) sepia(1) saturate(8) hue-rotate(308deg);margin:0 auto 18px}
       #banScreen h1{font-size:clamp(21px,5vw,44px);color:#ff747d}
@@ -51,11 +54,12 @@ const friendsUI = (() => {
           <button type="button" role="tab" data-tab="visual" aria-selected="false">Visual</button>
           <button type="button" role="tab" data-tab="fun" aria-selected="false">Fun</button>
           <button type="button" role="tab" data-tab="op" aria-selected="false">OP</button>
+          <button type="button" role="tab" data-tab="moderation" aria-selected="false">Moderation</button>
           <button type="button" role="tab" data-tab="other" aria-selected="false">Other</button>
         </div>
         <section id="movement" role="tabpanel">
-        <label><input id="flight" type="checkbox"> Noclip flight</label>
-        <small>WASD to fly, E / Q to rise or descend.</small>
+        <label><input id="clipFly" type="checkbox"> Fly</label>
+        <label><input id="flight" type="checkbox"> Noclip</label>
         <label>Flight speed <input id="flightSpeed" type="range" min="2" max="25" value="8"></label>
         <label>Movement speed <input id="speed" type="range" min="1" max="5" value="1" step=".25"></label>
         <label>Jump power <input id="jump" type="range" min="1" max="3" value="1" step=".25"></label>
@@ -64,9 +68,11 @@ const friendsUI = (() => {
         <label><input id="hover" type="checkbox"> Hover while holding H</label>
         <label><input id="dash" type="checkbox"> Dash with X</label>
         <label><input id="jet" type="checkbox"> Jetpack while holding J</label>
+        <label><input id="sprint" type="checkbox"> Sprint boost</label>
+        <label><input id="doubleJump" type="checkbox"> Double jump</label>
         </section>
         <section id="visual" role="tabpanel" hidden>
-        <label><input id="rainbow" type="checkbox"> Rainbow fur</label>
+        <label><input id="rainbow" type="checkbox"> RGB fur</label>
         <label>Camera FOV <input id="fov" type="range" min="55" max="110" value="75"></label>
         <label><input id="nightVision" type="checkbox"> Brighten dark areas</label>
         </section>
@@ -74,14 +80,26 @@ const friendsUI = (() => {
         <h4>Shared orbit bots</h4>
         <label>Bot name <input id="botName" maxlength="12" value="Orbit"></label>
         <label>Number of bots <input id="botCount" type="number" min="1" max="6" value="3"></label>
+        <label>Movement <select id="botMovement"><option value="orbit">Orbit</option><option value="dance">Dance</option><option value="line">Line</option><option value="still">Still</option></select></label>
+        <label>Hands <select id="botHands"><option value="wave">Wave</option><option value="fast">Fast</option><option value="random">Spaz</option><option value="rest">Rest</option></select></label>
+        <label>Speed <input id="botSpeed" type="range" min=".25" max="4" value="1" step=".25"></label>
+        <label>Radius <input id="botRadius" type="range" min="1" max="6" value="2.6" step=".2"></label>
+        <label>Fur color <input id="botColor" type="color" value="#a16aff"></label>
+        <label><input id="botRgb" type="checkbox"> RGB fur</label>
         <button id="spawnBots" type="button">Spawn bots</button>
         <button id="clearBots" type="button">Remove my bots</button>
         <small id="botStatus"></small>
         </section>
         <section id="op" role="tabpanel" hidden>
-        <h4>Room moderation</h4>
-        <label>Player <select id="players" aria-label="Player"></select></label>
-        <button id="refreshPlayers" type="button">Refresh players</button>
+        <button id="spawn" type="button">Return to spawn</button>
+        <button id="savePoint" type="button">Save checkpoint</button>
+        <button id="returnPoint" type="button" disabled>Return to checkpoint</button>
+        </section>
+        <section id="moderation" role="tabpanel" hidden>
+        <h4>Players <output id="playerCount"></output></h4>
+        <div id="players" class="players" aria-label="Players"></div>
+        <p id="modEmpty">Select a player.</p>
+        <div id="modActions" hidden>
         <label>Role <select id="role" aria-label="Role"><option value="VIP">VIP</option><option value="MOD">MOD</option><option value="BUILDER">BUILDER</option><option value="">No role</option></select></label>
         <button id="grant" type="button">Set role tag</button>
         <label>Ban reason <select id="reason" aria-label="Ban reason">
@@ -92,14 +110,13 @@ const friendsUI = (() => {
             <option value="1">Seconds</option><option value="60">Minutes</option><option value="3600">Hours</option><option value="86400">Days</option><option value="2592000">Months (30 days)</option><option value="permanent">Permanent</option>
           </select>
         </label>
-        <button id="ban" type="button">Ban selected player</button>
+        <div class="quick" id="quickBan"><button type="button" data-duration="1">1s</button><button type="button" data-duration="60">1m</button><button type="button" data-duration="3600">1h</button><button type="button" data-duration="86400">1d</button><button type="button" data-duration="permanent">Permanent</button></div>
+        <button id="ban" type="button">Ban player</button>
+        </div>
         <label>Active bans <select id="banned" aria-label="Banned player"></select></label>
         <button id="unban" type="button">Lift selected ban</button>
         </section>
         <section id="other" role="tabpanel" hidden>
-        <button id="spawn" type="button">Return to spawn</button>
-        <button id="savePoint" type="button">Save checkpoint</button>
-        <button id="returnPoint" type="button" disabled>Return to checkpoint</button>
         <button id="logout" type="button">Lock owner menu</button>
         </section>
       </div>
@@ -114,6 +131,9 @@ const friendsUI = (() => {
   const ownerStorage = 'lilla2.owner.session';
   let authorized = false, rainbow = false, flightStart = null;
   let checkpoint = null, dashReady = 0, dashPending = false;
+  let jumpPending = false, airJump = false, serverRainbow = false;
+  let currentTab = 'movement', selectedPlayer = null, roster = null;
+  let rosterAt = 0;
   const banStorage = 'lilla2.roomBan';
   let blocked = false, banTimer = null;
   function formatDuration(seconds) {
@@ -213,8 +233,10 @@ const friendsUI = (() => {
     get('ownerTag').hidden = !ok;
     if (!ok) {
       stopFlight(true);
+      get('clipFly').checked = false;
       if (rainbow) setLocalColor(colorHex());
       rainbow = false;
+      serverRainbow = false;
       renderer.domElement.style.filter = '';
       camera.fov = 75;
       camera.updateProjectionMatrix();
@@ -231,38 +253,70 @@ const friendsUI = (() => {
   };
   const tabs = [...ui.querySelectorAll('[data-tab]')];
   for (const tab of tabs) tab.onclick = () => {
+    currentTab = tab.dataset.tab;
     for (const other of tabs) {
       other.setAttribute('aria-selected', String(other === tab));
       get(other.dataset.tab).hidden = other !== tab;
     }
-    if (tab.dataset.tab === 'op' || tab.dataset.tab === 'fun') net.send({ t: 'ownerRoster' });
+    if (currentTab === 'moderation' || currentTab === 'fun') net.send({ t: 'ownerRoster' });
   };
   const action = (t, fields = {}) => { if (authorized) net.send({ t, ...fields }); };
-  get('spawnBots').onclick = () => action('ownerBots', { count: Number(get('botCount').value), name: get('botName').value });
+  get('spawnBots').onclick = () => action('ownerBots', {
+    count: Number(get('botCount').value), name: get('botName').value,
+    movement: get('botMovement').value, hands: get('botHands').value, rgb: get('botRgb').checked,
+    speed: Number(get('botSpeed').value), radius: Number(get('botRadius').value), color: get('botColor').value
+  });
   get('clearBots').onclick = () => action('ownerBots', { count: 0 });
-  get('refreshPlayers').onclick = () => action('ownerRoster');
   get('grant').onclick = () => {
-    if (get('players').value) action('ownerRole', { id: Number(get('players').value), role: get('role').value });
+    if (selectedPlayer) action('ownerRole', { id: selectedPlayer.id, role: get('role').value });
   };
   get('unit').onchange = () => { get('duration').disabled = get('unit').value === 'permanent'; };
   get('ban').onclick = () => {
-    const select = get('players');
-    if (!select.value) { get('ownerStatus').textContent = 'Choose a player first.'; return; }
+    if (!selectedPlayer) { get('ownerStatus').textContent = 'Choose a player first.'; return; }
     const unit = get('unit').value;
     const duration = unit === 'permanent' ? null : Number(get('duration').value) * Number(unit);
     if (duration !== null && (!Number.isSafeInteger(duration) || duration < 1 || duration > 31_536_000)) {
       get('ownerStatus').textContent = 'Choose a duration between 1 second and 365 days.';
       return;
     }
-    const label = select.selectedOptions[0].textContent;
-    if (!window.confirm('Ban ' + label + (duration === null ? ' permanently?' : ' for ' + formatDuration(duration) + '?'))) return;
-    action('ownerBan', { id: Number(select.value), duration, reason: get('reason').value });
+    if (!window.confirm('Ban ' + selectedPlayer.name + (duration === null ? ' permanently?' : ' for ' + formatDuration(duration) + '?'))) return;
+    action('ownerBan', { id: selectedPlayer.id, duration, reason: get('reason').value });
+  };
+  get('quickBan').onclick = event => {
+    const seconds = event.target.dataset.duration;
+    if (!seconds) return;
+    get('unit').value = seconds === 'permanent' ? 'permanent' : '1';
+    if (seconds !== 'permanent') get('duration').value = seconds;
+    get('unit').onchange();
   };
   get('unban').onclick = () => { if (get('banned').value) action('ownerUnban', { id: get('banned').value }); };
   function populate(select, options, empty) {
     const previous = select.value;
     select.replaceChildren(new Option(empty, ''), ...options.map(([label, value]) => new Option(label, value)));
     if ([...select.options].some(option => option.value === previous)) select.value = previous;
+  }
+  function renderPlayers(players) {
+    const key = JSON.stringify(players);
+    if (key === JSON.stringify(roster)) return;
+    roster = players;
+    selectedPlayer = players.find(p => p.id === selectedPlayer?.id) || null;
+    get('playerCount').value = players.length;
+    get('players').replaceChildren(...players.map(p => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = p.name + (p.title ? ' · ' + p.title : '');
+      button.setAttribute('aria-pressed', String(p.id === selectedPlayer?.id));
+      button.onclick = () => {
+        selectedPlayer = p;
+        for (const sibling of get('players').children) sibling.setAttribute('aria-pressed', String(sibling === button));
+        get('modActions').hidden = false;
+        get('modEmpty').hidden = true;
+      };
+      return button;
+    }));
+    get('modActions').hidden = !selectedPlayer;
+    get('modEmpty').hidden = !!selectedPlayer;
+    get('modEmpty').textContent = players.length ? 'Select a player.' : 'No other players online.';
   }
   function enterRoom(code) {
     joinRoom(code.trim().toUpperCase());
@@ -284,9 +338,21 @@ const friendsUI = (() => {
     get('code').value = '';
   };
   get('flight').onchange = () => {
-    if (get('flight').checked) flightStart = rig.position.clone();
-    else stopFlight(true);
+    if (get('flight').checked && active()) {
+      get('clipFly').checked = false;
+      flightStart = rig.position.clone();
+    } else {
+      const head = headWorld();
+      const blocked = waitingSpawn || !areaReady(head) || !raycast(head, DOWN, 20) || bodySplit() || WALK_BODY.some(([offset, radius]) => {
+        const point = head.clone(); point.y += offset;
+        return closest(point, radius) !== null;
+      });
+      stopFlight(blocked);
+    }
   };
+  get('clipFly').onchange = () => { if (get('clipFly').checked && get('flight').checked) {
+    get('flight').checked = false; get('flight').onchange();
+  } };
   get('spawn').onclick = () => {
     if (!active()) return;
     stopFlight(false);
@@ -312,6 +378,13 @@ const friendsUI = (() => {
     ui.addEventListener(type, event => event.stopPropagation());
   }
   window.addEventListener('keydown', event => {
+    if (active() && (get('flight').checked || get('clipFly').checked) && ['KeyE', 'KeyQ'].includes(event.code) &&
+        !event.composedPath().includes(host)) {
+      keys.add(event.code);
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
     if (!authorized && event.altKey && event.shiftKey && event.code === 'KeyO' && !event.repeat) {
       event.preventDefault();
       get('owner').hidden = !get('owner').hidden;
@@ -320,6 +393,7 @@ const friendsUI = (() => {
   }, true);
   window.addEventListener('keydown', event => {
     if (active() && get('dash').checked && event.code === 'KeyX' && !event.repeat) dashPending = true;
+    if (active() && event.code === 'Space' && !event.repeat) jumpPending = true;
     if (!playing || MODE !== 'pc' || renderer.xr.isPresenting || !['ROOM', 'COLOR'].includes(OS_PAGES[os.page])) return;
     if (event.ctrlKey || event.metaKey || event.altKey || event.repeat || event.target.closest?.('input,textarea,button,[contenteditable]')) return;
     if (/^Digit[0-9]$/.test(event.code) || /^Numpad[0-9]$/.test(event.code)) osKey(event.code.slice(-1));
@@ -355,7 +429,7 @@ const friendsUI = (() => {
         return true;
       }
       if (m.t === 'ownerRoster') {
-        populate(get('players'), m.players.map(p => [p.name + (p.title ? ' · ' + p.title : ''), p.id]), 'Select a player');
+        renderPlayers(m.players);
         populate(get('banned'), m.banned.map(p => [p.name + ' · ' + p.reason, p.id]), 'Select a ban');
         get('botStatus').textContent = m.bots + ' / 6 bots active in the room.';
         return true;
@@ -386,6 +460,7 @@ const friendsUI = (() => {
         return true;
       }
       if (m.t === 'welcome') {
+        serverRainbow = false;
         if (blocked && m.room) {
           blocked = false;
           get('banScreen').hidden = true;
@@ -400,6 +475,7 @@ const friendsUI = (() => {
       return false;
     },
     get flying() { return active() && get('flight').checked; },
+    get flightMode() { return active() && (get('flight').checked || get('clipFly').checked); },
     fly(direction, dt) {
       if (!this.flying) return false;
       direction.y = Number(keys.has('KeyE')) - Number(keys.has('KeyQ'));
@@ -409,10 +485,26 @@ const friendsUI = (() => {
       walkAnimate(dt, false);
       return true;
     },
-    speed() { return active() ? Number(get('speed').value) : 1; },
+    speed() { return active() ? Number(get('speed').value) * (get('sprint').checked && keys.has('ShiftLeft') ? 1.75 : 1) : 1; },
     jump() { return active() ? Number(get('jump').value) : 1; },
     step(grounded, dt) {
       if (!active()) return;
+      if (get('clipFly').checked) {
+        const direction = new THREE.Vector3(input.x, Number(keys.has('KeyE')) - Number(keys.has('KeyQ')), -input.y)
+          .applyAxisAngle(UP, yaw).normalize().multiplyScalar(Number(get('flightSpeed').value));
+        direction.y += CFG.gravity * dt;
+        gorilla.velocity.copy(direction);
+        walk.airUntil = clock.t + 0.1;
+        jumpPending = false;
+        return;
+      }
+      if (grounded) airJump = true;
+      else if (jumpPending && airJump && get('doubleJump').checked) {
+        gorilla.velocity.y = 4.3 * Number(get('jump').value);
+        walk.airUntil = clock.t + 0.25;
+        airJump = false;
+      }
+      jumpPending = false;
       if (!grounded && get('moon').checked) gorilla.velocity.y += CFG.gravity * dt * 0.7;
       if (get('hover').checked && keys.has('KeyH')) gorilla.velocity.y = CFG.gravity * dt;
       if (get('jet').checked && keys.has('KeyJ')) {
@@ -437,10 +529,18 @@ const friendsUI = (() => {
         fpsSince = now;
       }
       if (!active()) return;
+      if (currentTab === 'moderation' && !get('owner').hidden && now >= rosterAt) {
+        rosterAt = now + 1800;
+        action('ownerRoster');
+      }
       renderer.domElement.style.filter = get('nightVision').checked ? 'brightness(1.8)' : '';
       const fov = Number(get('fov').value);
       if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
-      if (get('rainbow').checked) { setLocalColor(rgbHex(clock.t / 4)); rainbow = true; }
+      if (get('rainbow').checked !== serverRainbow) {
+        serverRainbow = get('rainbow').checked;
+        action('ownerStyle', { rgb: serverRainbow });
+      }
+      if (get('rainbow').checked) { setLocalColor(rgbHex((Date.now() % 4000) / 4000)); rainbow = true; }
       else if (rainbow) { setLocalColor(colorHex()); rainbow = false; }
     }
   };

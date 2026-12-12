@@ -13,6 +13,12 @@ replace('\nsetupTouch();\npreloadMap();', '\n' + menu + '\nsetupTouch();\npreloa
 replace('function onNet(m) {', 'function onNet(m) {\n  if (friendsUI.message(m)) return;');
 replace('async function enterGame() {', 'async function enterGame() {\n  if (friendsUI.blocked) return;');
 replace('peerFor(info.id); }', 'if (!info.bot) peerFor(info.id); }');
+replace("this.title = info.title || ''; this.label = nameSprite(info.name, this.title);",
+  "this.rgb = info.rgb === true; this.bot = info.bot === true; this.title = info.title || ''; this.label = nameSprite(info.name, this.title);");
+replace("case 'profile': { const r = remotes.get(m.id); if (r) { r.setProfile(",
+  "case 'profile': { const r = remotes.get(m.id); if (r) {\n      if (m.rgb !== undefined) { r.rgb = m.rgb === true; if (!r.rgb && m.color) r.ape.setColor(m.color); }\n      r.setProfile(");
+replace('  for (const r of remotes.values()) { r.voice = levelOf(r.analyser); r.update(dt); }',
+  '  for (const r of remotes.values()) {\n    if (r.rgb) r.ape.setColor(rgbHex(((Date.now() % 4000) / 4000 + (r.bot ? Math.abs(r.id % 7) / 7 : 0)) % 1));\n    r.voice = levelOf(r.analyser); r.update(dt);\n  }');
 replace("MODELER: ['#9dff8a', '#21b04a'] };",
   "MODELER: ['#9dff8a', '#21b04a'], VIP: ['#ffbaff', '#bd69ff'], BUILDER: ['#adffcf', '#38c987'] };");
 replace("this.open = true; myArea = ''; if (this.wantJoin)", "this.open = true; friendsUI.connect(); myArea = ''; if (this.wantJoin)");
@@ -29,6 +35,8 @@ replace('    r.visible = r.getWorldPosition(new V3()).distanceTo(h) < 8;',
   '    r.visible = friendsUI.reflections && r.getWorldPosition(new V3()).distanceTo(h) < 8;');
 replace('if (h.y < killY || INTER.pits.some(b => inBounds(b, h)))',
   'if (!friendsUI.flying && (h.y < killY || INTER.pits.some(b => inBounds(b, h))))');
+replace('  } else if (STICKS.on) {\n    sticksStep(dt);',
+  '  } else if (STICKS.on && !friendsUI.flightMode) {\n    sticksStep(dt);');
 replace("  Infinite: true, owned:", "  Infinite: false, owned:");
 replace('  get Balance() { return this.Infinite ? 2147483647 : this.balance; },',
   '  get Balance() { return 999999999; },');
