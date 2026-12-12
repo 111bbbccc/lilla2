@@ -88,6 +88,7 @@ window.GILLA_DISCORD = 'https://discord.gg/FbDaJEgH2s';   // where the DISCORD b
   const head = document.createElement('canvas'); head.width = head.height = 512;
   let headReady = false;
   const img = new Image();
+  img.crossOrigin = "anonymous";
   img.onload = () => {
     const hg = head.getContext('2d', { willReadFrequently: true });
     hg.drawImage(img, 0, 0, 512, 512);
@@ -308,13 +309,16 @@ async function fetchRetry(path, kind = 'buf', tries = 8) {
     let timer = setTimeout(() => ctl.abort(), 25000);
     const alive = () => { clearTimeout(timer); timer = setTimeout(() => ctl.abort(), 25000); };
     try {
+      if (have && !total) { parts = []; have = 0; }
       const headers = have > 0 ? { Range: 'bytes=' + have + '-' } : undefined;
       const r = await fetch('assets/' + path + (gzPath(path) ? '.gz' : '') + (path === 'map.json' ? '?v=' + BUILD : META && META.fv && META.fv[path] ? '?v=' + META.fv[path] : ''), { signal: ctl.signal, headers });
       if (!r.ok) throw new Error('HTTP ' + r.status);
       if (have > 0 && r.status !== 206) { parts = []; have = 0; }   // the server sent it all again
       const range = /\/(\d+)\s*$/.exec(r.headers.get('content-range') || '');
       if (range) total = +range[1];
-      else if (!r.headers.get('content-encoding')) total = +r.headers.get('content-length') || 0;
+      // A cross-origin host can expose the compressed length but hide Content-Encoding.
+      else total = r.type === 'basic' && !r.headers.get('content-encoding') ? +r.headers.get('content-length') || 0 : 0;
+      if (!total) into = null;
       if (total && (!into || into.length !== total)) { into = new Uint8Array(total); if (parts.length) { let o = 0; for (const part of parts) { into.set(part.subarray(0, Math.max(0, Math.min(part.length, total - o))), o); o += part.length; } parts = []; } }
       const put = value => { if (into && have + value.length <= into.length) into.set(value, have); else parts.push(value); have += value.length; netBytes += value.length; };
       if (r.body && r.body.getReader) {
