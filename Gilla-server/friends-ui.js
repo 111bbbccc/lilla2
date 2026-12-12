@@ -35,6 +35,7 @@ const friendsUI = (() => {
       <form id="join" class="row"><input id="room" maxlength="8" placeholder="Room code" aria-label="Room code" autocomplete="off" required><button>Join</button></form>
       <button id="rejoin" type="button" hidden>Rejoin saved room</button>
       <small id="roomList"></small><hr>
+      <section id="monsterVote" hidden><h3>Be the Monster</h3><small id="monsterStatus" role="status"></small><div id="monsterMaps" class="quick"></div></section>
       <label>Fur color <input id="fur" type="color"></label>
       <small>Coins and bolts · 999,999,999 each</small>
       <hr><h3>Graphics</h3>
@@ -81,7 +82,7 @@ const friendsUI = (() => {
         <label>Bot name <input id="botName" maxlength="12" value="Orbit"></label>
         <label>Number of bots <input id="botCount" type="number" min="1" max="6" value="3"></label>
         <label>Movement <select id="botMovement"><option value="orbit">Orbit</option><option value="dance">Dance</option><option value="line">Line</option><option value="still">Still</option></select></label>
-        <label>Hands <select id="botHands"><option value="wave">Wave</option><option value="fast">Fast</option><option value="random">Spaz</option><option value="rest">Rest</option></select></label>
+        <label>Animation <select id="botHands"><option value="wave">Wave</option><option value="fast">Fast hands</option><option value="random">Full-body Spaz</option><option value="rest">Rest</option></select></label>
         <label>Speed <input id="botSpeed" type="range" min=".25" max="4" value="1" step=".25"></label>
         <label>Radius <input id="botRadius" type="range" min="1" max="6" value="2.6" step=".2"></label>
         <label>Fur color <input id="botColor" type="color" value="#a16aff"></label>
@@ -134,6 +135,28 @@ const friendsUI = (() => {
   let jumpPending = false, airJump = false, serverRainbow = false;
   let currentTab = 'movement', selectedPlayer = null, roster = null;
   let rosterAt = 0;
+  let lastMonsterVote = '';
+  function showMonsterVote() {
+    if (get('panel').hidden) return;
+    const visible = playing && net.open && !waitingSpawn && !inHunt && inMonsterLobby();
+    get('monsterVote').hidden = !visible;
+    if (!visible) return;
+    const game = modes.monster;
+    const view = [game.phase, game.count, game.votesBy?.[myId], ...game.votes].join(':');
+    if (view === lastMonsterVote) return;
+    lastMonsterVote = view;
+    get('monsterStatus').textContent = (game.count || 0) + ' in Be the Monster · ' +
+      (game.phase ? 'Round in progress' : game.enough ? 'Choose a map' : 'Need 2 players');
+    get('monsterMaps').replaceChildren(...INTER.monsterVote.maps.map((map, index) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = map.label + ' (' + (game.votes[index] || 0) + ')';
+      button.disabled = game.phase !== 0;
+      button.setAttribute('aria-pressed', String(game.votesBy?.[myId] === index));
+      button.onclick = () => castVote('monster', index);
+      return button;
+    }));
+  }
   const banStorage = 'lilla2.roomBan';
   let blocked = false, banTimer = null;
   function formatDuration(seconds) {
@@ -319,6 +342,10 @@ const friendsUI = (() => {
     get('modEmpty').textContent = players.length ? 'Select a player.' : 'No other players online.';
   }
   function enterRoom(code) {
+    if (!playing) {
+      get('status').textContent = 'Enter the game before joining a room.';
+      return;
+    }
     joinRoom(code.trim().toUpperCase());
     get('status').textContent = 'Joining room…';
   }
@@ -461,6 +488,7 @@ const friendsUI = (() => {
       }
       if (m.t === 'welcome') {
         serverRainbow = false;
+        lastMonsterVote = '';
         if (blocked && m.room) {
           blocked = false;
           get('banScreen').hidden = true;
@@ -521,6 +549,7 @@ const friendsUI = (() => {
       if (get('glide').checked && keys.has('Space')) gorilla.velocity.y = Math.max(-1.1, gorilla.velocity.y);
     },
     visuals() {
+      showMonsterVote();
       frames++;
       const now = performance.now();
       if (now - fpsSince >= 750) {

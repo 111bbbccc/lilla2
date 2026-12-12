@@ -12,6 +12,12 @@ const menu = fs.readFileSync(path.join(__dirname, 'friends-ui.js'), 'utf8');
 replace('\nsetupTouch();\npreloadMap();', '\n' + menu + '\nsetupTouch();\npreloadMap();');
 replace('function onNet(m) {', 'function onNet(m) {\n  if (friendsUI.message(m)) return;');
 replace('async function enterGame() {', 'async function enterGame() {\n  if (friendsUI.blocked) return;');
+replace("  if (modes[kind].phase === 0) { net.send({ t: 'vote', m: kind, map });",
+  "  if (kind === 'monster' && (inMonsterLobby() || pressedLobby === 'monster')) net.send({ t: 'area', a: 'monster' });\n  if (modes[kind].phase === 0) { net.send({ t: 'vote', m: kind, map });");
+replace('g && g.count ? g.count : remotes.size + 1;   // the mode\'s own room: its lobby and its game',
+  "g ? (g.count ?? 0) : 0;   // BTM participants in this server's room");
+replace('  const everyone = [myId, ...remotes.keys()];\n  let pool = everyone.filter',
+  '  const everyone = g.who || [];\n  let pool = everyone.filter');
 replace('peerFor(info.id); }', 'if (!info.bot) peerFor(info.id); }');
 replace("this.title = info.title || ''; this.label = nameSprite(info.name, this.title);",
   "this.rgb = info.rgb === true; this.bot = info.bot === true; this.title = info.title || ''; this.label = nameSprite(info.name, this.title);");

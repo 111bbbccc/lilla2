@@ -9,6 +9,10 @@ if (!/^[A-Z0-9]{6,8}$/.test(room)) throw Error('Set ROOM_CODE to 6–8 letters a
 const origins = new Set((process.env.ALLOWED_ORIGINS || 'https://cdn.jsdelivr.net,https://111bbbccc.github.io').split(',').map(value => value.trim()));
 const max = 10;
 const peers = new Map();
+const monster = {
+  phase: 0, round: 0, map: -1, deadline: 0, monster: 0, winner: 0,
+  votesBy: new Map(), players: {}, turns: [], held: null
+};
 const bots = new Map();
 let nextBotId = -1;
 const roles = new Set(['MOD', 'VIP', 'BUILDER', '']);
@@ -65,6 +69,104 @@ function send(ws, message) {
 }
 function broadcast(message, except) {
   for (const peer of peers.values()) if (peer !== except) send(peer.ws, message);
+}
+function monsterLobby() {
+  return [...peers.values()].filter(peer => peer.area === 'monster');
+}
+function monsterCounts() {
+  const counts = [0, 0, 0];
+  for (const map of monster.votesBy.values()) counts[map]++;
+  return counts;
+}
+function monsterSnapshot(now = Date.now()) {
+  const who = monsterLobby().map(peer => peer.id);
+  const left = Math.max(0, monster.deadline - now);
+  return {
+    t: 'mode', m: 'monster', phase: monster.phase, map: monster.map, round: monster.round,
+    monster: monster.monster, winner: monster.winner, who, enough: who.length >= 2,
+    votes: monsterCounts(), votesBy: Object.fromEntries(monster.votesBy),
+    players: monster.players, turns: monster.turns,
+    voteLeft: monster.phase === 0 ? left : 0,
+    huntLeft: monster.phase === 1 ? left : 0,
+    overLeft: monster.phase === 2 ? left : 0
+  };
+}
+function finishMonster(winner) {
+  monster.held = null;
+  monster.phase = 2;
+  monster.winner = winner;
+  monster.deadline = Date.now() + 6500;
+}
+function updateMonster() {
+  const now = Date.now();
+  const lobby = monsterLobby();
+  if (monster.phase === 0) {
+    if (lobby.length < 2 || !monster.votesBy.size) {
+      monster.deadline = 0;
+    } else if (!monster.deadline) {
+      monster.deadline = now + 20_000;
+    } else if (monster.deadline <= now) {
+      const counts = monsterCounts();
+      const available = lobby.filter(peer => !monster.turns.includes(peer.id));
+      if (!available.length) monster.turns = [];
+      const next = (available.length ? available : lobby)[0].id;
+      monster.turns.push(next);
+      monster.monster = next;
+      monster.players = Object.fromEntries(lobby.map(peer => [peer.id, peer.id === next ? 3 : 1]));
+      monster.map = counts.indexOf(Math.max(...counts));
+      monster.phase = 1;
+      monster.round++;
+      monster.winner = 0;
+      monster.deadline = now + 180_000;
+    }
+  } else if (monster.phase === 1) {
+    if (monster.held && (!peers.has(monster.held.id) || now >= monster.held.until)) {
+      broadcast({ t: 'drop', id: monster.held.id, by: monster.monster, v: null });
+      monster.held = null;
+    }
+    if (!peers.has(monster.monster) || now >= monster.deadline) finishMonster(2);
+    else if (!Object.values(monster.players).includes(1)) finishMonster(1);
+  } else if (monster.deadline <= now) {
+    Object.assign(monster, { phase: 0, map: -1, deadline: 0, monster: 0, winner: 0, players: {} });
+    monster.votesBy.clear();
+  }
+  broadcast(monsterSnapshot(now));
+}
+function setArea(peer, area) {
+  if (!['base', 'monster', 'splash', 'traitor'].includes(area) || area === peer.area) return;
+  if (peer.area === 'monster') {
+    monster.votesBy.delete(peer.id);
+    if (monster.phase === 1 && monster.players[peer.id] === 1) monster.players[peer.id] = 2;
+    if (monster.phase === 1 && monster.monster === peer.id) finishMonster(2);
+  }
+  peer.area = area;
+  updateMonster();
+}
+function monsterAction(peer, message, now) {
+  if (monster.phase !== 1 || monster.monster !== peer.id || peer.area !== 'monster') return;
+  const target = peers.get(message.id);
+  if (monster.players[message.id] !== 1 || !target?.pose || !peer.pose) return;
+  const p = peer.pose.h;
+  const q = target.pose.h;
+  const distance = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+  const held = monster.held?.id === target.id;
+  const vector = value => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite) ?
+    value.map(number => Math.max(-20, Math.min(20, number))) : null;
+  const by = peer.id;
+  const id = target.id;
+  if (message.t === 'grab' && !monster.held && distance <= 3) {
+    monster.held = { id, until: now + 8000 };
+    broadcast({ t: 'grab', id, by, h: message.h === 0 ? 0 : 1 });
+  } else if (message.t === 'drop' && held) {
+    monster.held = null;
+    broadcast({ t: 'drop', id, by, v: vector(message.v) });
+  } else if (message.t === 'hit' && distance <= 3 && now >= (target.nextHit || 0)) {
+    target.nextHit = now + 600;
+    broadcast({ t: 'hit', id, by, dmg: 40, v: vector(message.v) });
+  } else if (message.t === 'rip' && held && distance <= 5) {
+    monster.held = null;
+    broadcast({ t: 'rip', id, by, n: vector(message.n) });
+  }
 }
 function publicProfile(peer) {
   return {
@@ -168,7 +270,11 @@ function validPose(pose) {
   return Array.isArray(pose) && pose.length === 7 && pose.every(n => Number.isFinite(n) && Math.abs(n) <= 10_000);
 }
 function leave(peer) {
-  if (peers.delete(peer.id)) broadcast({ t: 'leave', id: peer.id });
+  if (peers.delete(peer.id)) {
+    broadcast({ t: 'leave', id: peer.id });
+    setArea(peer, 'base');
+    monster.turns = monster.turns.filter(id => id !== peer.id);
+  }
   if (peer.owner) removeBots(peer.id);
   if (!peers.size) for (const key of Object.keys(doors)) delete doors[key];
 }
@@ -186,6 +292,7 @@ function join(peer, code) {
   const others = [...peers.values(), ...bots.values()].filter(other => other !== peer);
   peers.set(peer.id, peer);
   send(peer.ws, { t: 'welcome', id: peer.id, room, isPublic: false, peers: others.map(publicProfile) });
+  send(peer.ws, monsterSnapshot());
   if (playerRoles.has(peer.device)) send(peer.ws, { t: 'friendsRole', title: playerRoles.get(peer.device) });
   for (const [i, open] of Object.entries(doors)) send(peer.ws, { t: 'door', i: Number(i), open });
   broadcast({ t: alreadyJoined ? 'profile' : 'join', ...publicProfile(peer) }, peer);
@@ -193,7 +300,7 @@ function join(peer, code) {
 
 sockets.on('connection', (ws, req) => {
   const device = new URL(req.url, 'http://localhost').searchParams.get('d') || '';
-  const peer = { ws, device, id: nextId++, name: 'APE', color: '#aa7744', muted: true };
+  const peer = { ws, device, id: nextId++, name: 'APE', color: '#aa7744', muted: true, area: 'base' };
   const ban = activeBan(device);
   if (ban) return blockPeer(peer, ban);
   let windowStart = Date.now(), count = 0, lastState = 0, alive = true;
@@ -242,6 +349,26 @@ sockets.on('connection', (ws, req) => {
     if (message.t === 'ping') return send(ws, { t: 'pong', online: peers.size, rooms: peers.has(peer.id) ? [[room, peers.size]] : [], max });
     if (!peers.has(peer.id)) return;
     switch (message.t) {
+      case 'area':
+        setArea(peer, message.a);
+        break;
+      case 'vote':
+        if (message.m === 'monster' && monster.phase === 0 && peer.area === 'monster' &&
+            Number.isInteger(message.map) && message.map >= 0 && message.map < 3) {
+          monster.votesBy.set(peer.id, message.map);
+          updateMonster();
+        }
+        break;
+      case 'dead':
+        if (monster.phase === 1 && monster.players[peer.id] === 1) {
+          monster.players[peer.id] = 2;
+          if (monster.held?.id === peer.id) monster.held = null;
+          updateMonster();
+        }
+        break;
+      case 'grab': case 'drop': case 'hit': case 'rip':
+        monsterAction(peer, message, now);
+        break;
       case 'state': {
         const s = message.s;
         if (now - lastState < 30 || !s || ![s.h, s.l, s.r].every(validPose)) return;
@@ -274,6 +401,7 @@ sockets.on('connection', (ws, req) => {
     }
   });
 });
+setInterval(() => { if (monster.deadline) updateMonster(); }, 500).unref();
 
 // One shared pose source, with a small update budget for Chromebooks.
 setInterval(() => {
@@ -284,24 +412,40 @@ setInterval(() => {
     const live = time * bot.speed;
     const angle = (bot.movement === 'orbit' ? live * 0.8 : 0) + bot.angle;
     const dancing = bot.movement === 'dance' || bot.movement === 'orbit';
-    const x = center[0] + (bot.movement === 'line' ? (bot.index - 2.5) * 1.1 : Math.sin(angle) * bot.radius);
-    const y = center[1] + (dancing ? Math.sin(live * 4 + bot.angle) * 0.18 : 0);
-    const z = center[2] + (bot.movement === 'line' ? -bot.radius : Math.cos(angle) * bot.radius);
-    const q = [0, Math.sin(angle / 2), 0, Math.cos(angle / 2)];
+    const spaz = bot.hands === 'random';
+    const jitter = live * 13 + bot.angle;
+    const x = center[0] + (bot.movement === 'line' ? (bot.index - 2.5) * 1.1 : Math.sin(angle) * bot.radius)
+      + (spaz ? Math.sin(jitter * 1.37) * .42 : 0);
+    const y = center[1] + (dancing ? Math.sin(live * 4 + bot.angle) * 0.18 : 0)
+      + (spaz ? Math.sin(jitter * 1.91) * .33 : 0);
+    const z = center[2] + (bot.movement === 'line' ? -bot.radius : Math.cos(angle) * bot.radius)
+      + (spaz ? Math.cos(jitter * 1.61) * .46 : 0);
+    const yaw = angle + (spaz ? Math.sin(jitter * 1.41) * 1.2 : 0);
+    const q = botRotation(yaw, spaz ? Math.cos(jitter * 1.11) * .95 : 0, spaz ? Math.sin(jitter * 1.73) * .85 : 0);
     const h = [x, y, z, ...q];
     const hand = side => {
       if (bot.hands === 'rest') return [x + side * .32, y - .44, z, ...q];
       const phase = live * (bot.hands === 'wave' ? 5 : 17) + bot.angle + side;
       if (bot.hands === 'random') {
+        const handQ = botRotation(yaw + Math.sin(phase * 1.51) * 2, Math.cos(phase * 2.11), Math.sin(phase * 1.27));
         return [x + side * .34 + Math.sin(phase * 3.17) * .32, y - .2 + Math.cos(phase * 1.43) * .41,
-          z + Math.sin(phase * 2.71) * .45, ...q];
+          z + Math.sin(phase * 2.71) * .45, ...handQ];
       }
       return [x + side * (.35 + Math.cos(phase) * .12), y - .25 + Math.sin(phase) * .32, z, ...q];
     };
     const l = hand(-1), r = hand(1);
-    broadcast({ t: 'state', id: bot.id, s: { h, l, r } });
+    broadcast({ t: 'state', id: bot.id, s: { h, l, r, z: spaz ? 1 + Math.sin(jitter * 1.19) * .16 : 1 } });
   }
 }, 125).unref();
+
+function botRotation(yaw, pitch, roll) {
+  const [sx, sy, sz] = [Math.sin(pitch / 2), Math.sin(yaw / 2), Math.sin(roll / 2)];
+  const [cx, cy, cz] = [Math.cos(pitch / 2), Math.cos(yaw / 2), Math.cos(roll / 2)];
+  return [
+    sx * cy * cz + cx * sy * sz, cx * sy * cz - sx * cy * sz,
+    cx * cy * sz - sx * sy * cz, cx * cy * cz + sx * sy * sz
+  ];
+}
 
 httpServer.listen(Number(process.env.PORT || 8080), '0.0.0.0', () => {
   console.log('Gilla friends server listening on port', httpServer.address().port);
