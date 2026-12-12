@@ -40,7 +40,7 @@ function broadcast(message, except) {
   for (const peer of peers.values()) if (peer !== except) send(peer.ws, message);
 }
 function publicProfile(peer) {
-  return { id: peer.id, name: peer.name, color: peer.color, muted: peer.muted };
+  return { id: peer.id, name: peer.name, color: peer.color, muted: peer.muted, title: peer.owner ? 'OWNER' : '' };
 }
 function setProfile(peer, message) {
   if (typeof message.name === 'string') peer.name = message.name.replace(/[^A-Za-z0-9 _-]/g, '').slice(0, 20) || peer.name;
@@ -91,10 +91,19 @@ sockets.on('connection', (ws, req) => {
     let message;
     try { message = JSON.parse(data.toString()); } catch { return; }
     if (!message || typeof message !== 'object') return;
+    if (message.t === 'ownerRelease') {
+      peer.owner = false;
+      if (peers.has(peer.id)) broadcast({ t: 'profile', ...publicProfile(peer) }, peer);
+      return send(ws, { t: 'friendsOwner', ok: false });
+    }
     if (message.t === 'ownerAuth' || message.t === 'ownerClaim') {
       if (!/^[0-9a-f]{32}$/.test(device)) return send(ws, { t: 'friendsOwner', ok: false });
       const signature = ownerSignature(device);
-      if (message.t === 'ownerAuth') return send(ws, { t: 'friendsOwner', ok: equal(message.token, signature) });
+      if (message.t === 'ownerAuth') {
+        peer.owner = equal(message.token, signature);
+        if (peers.has(peer.id)) broadcast({ t: 'profile', ...publicProfile(peer) }, peer);
+        return send(ws, { t: 'friendsOwner', ok: peer.owner });
+      }
       if (now - lastOwnerAttempt < 5000) return send(ws, { t: 'friendsOwner', ok: false, reason: 'Wait five seconds before trying again.' });
       lastOwnerAttempt = now;
       if (!ownerCode || !equal(message.code, ownerCode)) return send(ws, { t: 'friendsOwner', ok: false, reason: 'Code rejected or owner claims are disabled.' });
