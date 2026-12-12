@@ -8,14 +8,25 @@ const friendsUI = (() => {
       @import url("https://fonts.googleapis.com/css2?family=Noto+Sans+Mono:wght@400;600;700&display=swap");
       :host{color:#eee;font:13px "Noto Sans Mono",monospace} *{box-sizing:border-box} [hidden]{display:none!important}
       #ownerTag{display:inline-block;background:#422f10;color:#ffdc7b;border:1px solid #a77924;border-radius:5px;padding:5px;font-weight:700}
+      #playerRole{color:#ffdc7b;font-weight:700}
+      #toggle span{display:inline-block;transition:transform .15s}
+      #toggle[aria-expanded=true] span{transform:rotate(180deg)}
+      .tabs{display:flex;flex-wrap:wrap;gap:4px;margin:8px 0}
+      .tabs button{padding:5px}.tabs [aria-selected=true]{background:#7055b4;color:#fff}
+      #banScreen{position:fixed;inset:0;display:grid;place-items:center;text-align:center;padding:22px;background:radial-gradient(circle,#820f18,#190006 72%);z-index:2147483647}
+      #banScreen img{display:block;width:min(220px,42vw);height:auto;filter:grayscale(1) sepia(1) saturate(8) hue-rotate(308deg);margin:0 auto 18px}
+      #banScreen h1{font-size:clamp(21px,5vw,44px);color:#ff747d}
+      #banScreen p{font-size:clamp(14px,2vw,21px);color:#ffc5c8}
       button,input{font:inherit;color:inherit;background:#29293b;border:1px solid #686584;border-radius:5px;padding:6px}
+      select{font:inherit;color:inherit;background:#29293b;border:1px solid #686584;border-radius:5px;padding:5px;max-width:100%}
       button{cursor:pointer}.panel{width:min(310px,85vw);max-height:75vh;overflow:auto;margin-top:5px;padding:12px;background:#181825f5;border:1px solid #7565ad;border-radius:8px}
       form,label,p{margin:6px 0}label{display:block}input[type=range]{width:120px;vertical-align:middle}.row{display:flex;gap:5px}.row input{min-width:0;flex:1}
       small{display:block;color:#d3c6ff}hr{border:0;border-top:1px solid #554a75}h3{margin:4px 0}
     </style>
-    <button id="toggle" type="button">Friends & Settings</button>
+    <button id="toggle" type="button" aria-controls="panel" aria-expanded="false">Friends & Settings <span aria-hidden="true">▾</span></button>
     <button id="ownerButton" type="button" hidden>Owner Menu</button>
     <span id="ownerTag" hidden>OWNER</span>
+    <span id="playerRole" hidden></span>
     <div class="panel" id="panel" hidden>
       <h3>Friends server</h3><small id="status" role="status">Connecting…</small>
       <form id="join" class="row"><input id="room" maxlength="8" placeholder="Room code" aria-label="Room code" autocomplete="off" required><button>Join</button></form>
@@ -35,6 +46,14 @@ const friendsUI = (() => {
       <form id="claim" class="row"><input id="code" type="password" inputmode="numeric" maxlength="5" aria-label="Owner code" placeholder="Owner code" autocomplete="off" required><button>Unlock</button></form>
       <small id="ownerStatus" role="status"></small>
       <div id="tools" hidden>
+        <div class="tabs" role="tablist" aria-label="Owner tools">
+          <button type="button" role="tab" data-tab="movement" aria-selected="true">Movement</button>
+          <button type="button" role="tab" data-tab="visual" aria-selected="false">Visual</button>
+          <button type="button" role="tab" data-tab="fun" aria-selected="false">Fun</button>
+          <button type="button" role="tab" data-tab="op" aria-selected="false">OP</button>
+          <button type="button" role="tab" data-tab="other" aria-selected="false">Other</button>
+        </div>
+        <section id="movement" role="tabpanel">
         <label><input id="flight" type="checkbox"> Noclip flight</label>
         <small>WASD to fly, E / Q to rise or descend.</small>
         <label>Flight speed <input id="flightSpeed" type="range" min="2" max="25" value="8"></label>
@@ -44,19 +63,101 @@ const friendsUI = (() => {
         <label><input id="moon" type="checkbox"> Low gravity</label>
         <label><input id="hover" type="checkbox"> Hover while holding H</label>
         <label><input id="dash" type="checkbox"> Dash with X</label>
+        <label><input id="jet" type="checkbox"> Jetpack while holding J</label>
+        </section>
+        <section id="visual" role="tabpanel" hidden>
         <label><input id="rainbow" type="checkbox"> Rainbow fur</label>
         <label>Camera FOV <input id="fov" type="range" min="55" max="110" value="75"></label>
+        <label><input id="nightVision" type="checkbox"> Brighten dark areas</label>
+        </section>
+        <section id="fun" role="tabpanel" hidden>
+        <h4>Shared orbit bots</h4>
+        <label>Bot name <input id="botName" maxlength="12" value="Orbit"></label>
+        <label>Number of bots <input id="botCount" type="number" min="1" max="6" value="3"></label>
+        <button id="spawnBots" type="button">Spawn bots</button>
+        <button id="clearBots" type="button">Remove my bots</button>
+        <small id="botStatus"></small>
+        </section>
+        <section id="op" role="tabpanel" hidden>
+        <h4>Room moderation</h4>
+        <label>Player <select id="players" aria-label="Player"></select></label>
+        <button id="refreshPlayers" type="button">Refresh players</button>
+        <label>Role <select id="role" aria-label="Role"><option value="VIP">VIP</option><option value="MOD">MOD</option><option value="BUILDER">BUILDER</option><option value="">No role</option></select></label>
+        <button id="grant" type="button">Set role tag</button>
+        <label>Ban reason <select id="reason" aria-label="Ban reason">
+          <option>Harassment</option><option>Cheating</option><option>Spamming</option><option>Inappropriate language</option><option>Disrupting the room</option>
+        </select></label>
+        <label>Duration <input id="duration" type="number" min="1" value="1">
+          <select id="unit" aria-label="Ban duration unit">
+            <option value="1">Seconds</option><option value="60">Minutes</option><option value="3600">Hours</option><option value="86400">Days</option><option value="2592000">Months (30 days)</option><option value="permanent">Permanent</option>
+          </select>
+        </label>
+        <button id="ban" type="button">Ban selected player</button>
+        <label>Active bans <select id="banned" aria-label="Banned player"></select></label>
+        <button id="unban" type="button">Lift selected ban</button>
+        </section>
+        <section id="other" role="tabpanel" hidden>
         <button id="spawn" type="button">Return to spawn</button>
         <button id="savePoint" type="button">Save checkpoint</button>
         <button id="returnPoint" type="button" disabled>Return to checkpoint</button>
         <button id="logout" type="button">Lock owner menu</button>
+        </section>
       </div>
-    </div>`;
+    </div>
+    <div id="banScreen" hidden role="alert"><div>
+      <img alt="" src="assets/tex/Gilla_LoadingSanta.jpg">
+      <h1 id="banTitle"></h1><p id="banReason"></p><p id="banTime"></p>
+      <button id="banRetry" type="button" hidden>Return to main menu</button>
+    </div></div>`;
   document.body.appendChild(host);
   const get = id => ui.getElementById(id);
   const ownerStorage = 'lilla2.owner.session';
   let authorized = false, rainbow = false, flightStart = null;
   let checkpoint = null, dashReady = 0, dashPending = false;
+  const banStorage = 'lilla2.roomBan';
+  let blocked = false, banTimer = null;
+  function formatDuration(seconds) {
+    const units = [[2592000, 'month'], [86400, 'day'], [3600, 'hour'], [60, 'minute'], [1, 'second']];
+    for (const [size, name] of units) {
+      if (seconds >= size && (seconds % size === 0 || size === 1)) {
+        const count = Math.floor(seconds / size);
+        return count + ' ' + name + (count === 1 ? '' : 's');
+      }
+    }
+    return '1 second';
+  }
+  function showBan(ban) {
+    blocked = true;
+    host.style.zIndex = '2147483647';
+    get('banScreen').hidden = false;
+    get('banTitle').textContent = ban.until === null ? "YOU’RE PERMANENTLY BANNED" :
+      "YOU’RE TEMPORARILY BANNED FOR " + formatDuration(ban.duration).toUpperCase();
+    get('banReason').textContent = 'FOR ' + String(ban.reason).toUpperCase();
+    clearInterval(banTimer);
+    if (ban.until === null) {
+      get('banTime').textContent = '';
+      get('banRetry').textContent = 'Check ban status';
+      get('banRetry').hidden = false;
+      return;
+    }
+    get('banRetry').textContent = 'Return to main menu';
+    const update = () => {
+      const seconds = Math.ceil((ban.until - Date.now()) / 1000);
+      get('banTime').textContent = seconds > 0 ? formatDuration(seconds) + ' remaining' : 'Ban expired';
+      get('banRetry').hidden = seconds > 0;
+      if (seconds <= 0) clearInterval(banTimer);
+    };
+    banTimer = setInterval(update, 250);
+    update();
+  }
+  get('banRetry').onclick = () => {
+    try { sessionStorage.removeItem(banStorage); } catch {}
+    location.reload();
+  };
+  try {
+    const savedBan = JSON.parse(sessionStorage.getItem(banStorage));
+    if (savedBan) showBan(savedBan);
+  } catch {}
   const graphicsKey = 'lilla2.graphics.v1';
   function applyGraphics() {
     const distance = Number(get('distance').value);
@@ -114,6 +215,7 @@ const friendsUI = (() => {
       stopFlight(true);
       if (rainbow) setLocalColor(colorHex());
       rainbow = false;
+      renderer.domElement.style.filter = '';
       camera.fov = 75;
       camera.updateProjectionMatrix();
     }
@@ -121,8 +223,47 @@ const friendsUI = (() => {
   get('toggle').onclick = () => {
     get('fur').value = colorHex();
     get('panel').hidden = !get('panel').hidden;
+    get('toggle').setAttribute('aria-expanded', String(!get('panel').hidden));
   };
-  get('ownerButton').onclick = () => { get('owner').hidden = !get('owner').hidden; };
+  get('ownerButton').onclick = () => {
+    get('owner').hidden = !get('owner').hidden;
+    if (!get('owner').hidden) net.send({ t: 'ownerRoster' });
+  };
+  const tabs = [...ui.querySelectorAll('[data-tab]')];
+  for (const tab of tabs) tab.onclick = () => {
+    for (const other of tabs) {
+      other.setAttribute('aria-selected', String(other === tab));
+      get(other.dataset.tab).hidden = other !== tab;
+    }
+    if (tab.dataset.tab === 'op' || tab.dataset.tab === 'fun') net.send({ t: 'ownerRoster' });
+  };
+  const action = (t, fields = {}) => { if (authorized) net.send({ t, ...fields }); };
+  get('spawnBots').onclick = () => action('ownerBots', { count: Number(get('botCount').value), name: get('botName').value });
+  get('clearBots').onclick = () => action('ownerBots', { count: 0 });
+  get('refreshPlayers').onclick = () => action('ownerRoster');
+  get('grant').onclick = () => {
+    if (get('players').value) action('ownerRole', { id: Number(get('players').value), role: get('role').value });
+  };
+  get('unit').onchange = () => { get('duration').disabled = get('unit').value === 'permanent'; };
+  get('ban').onclick = () => {
+    const select = get('players');
+    if (!select.value) { get('ownerStatus').textContent = 'Choose a player first.'; return; }
+    const unit = get('unit').value;
+    const duration = unit === 'permanent' ? null : Number(get('duration').value) * Number(unit);
+    if (duration !== null && (!Number.isSafeInteger(duration) || duration < 1 || duration > 31_536_000)) {
+      get('ownerStatus').textContent = 'Choose a duration between 1 second and 365 days.';
+      return;
+    }
+    const label = select.selectedOptions[0].textContent;
+    if (!window.confirm('Ban ' + label + (duration === null ? ' permanently?' : ' for ' + formatDuration(duration) + '?'))) return;
+    action('ownerBan', { id: Number(select.value), duration, reason: get('reason').value });
+  };
+  get('unban').onclick = () => { if (get('banned').value) action('ownerUnban', { id: get('banned').value }); };
+  function populate(select, options, empty) {
+    const previous = select.value;
+    select.replaceChildren(new Option(empty, ''), ...options.map(([label, value]) => new Option(label, value)));
+    if ([...select.options].some(option => option.value === previous)) select.value = previous;
+  }
   function enterRoom(code) {
     joinRoom(code.trim().toUpperCase());
     get('status').textContent = 'Joining room…';
@@ -185,6 +326,7 @@ const friendsUI = (() => {
   });
   return {
     graphics: applyGraphics,
+    get blocked() { return blocked; },
     get reflections() { return MODE === 'vr' || get('reflections').checked; },
     connect() {
       get('status').textContent = 'Connected. Enter the shared room code.';
@@ -199,6 +341,30 @@ const friendsUI = (() => {
       get('roomList').textContent = '';
     },
     message(m) {
+      if (m.t === 'friendsBan') {
+        const ban = { until: m.until, duration: m.duration, reason: m.reason };
+        if (playing) {
+          try { sessionStorage.setItem(banStorage, JSON.stringify(ban)); location.reload(); }
+          catch { showBan(ban); }
+        } else showBan(ban);
+        return true;
+      }
+      if (m.t === 'friendsRole') {
+        get('playerRole').textContent = m.title;
+        get('playerRole').hidden = !m.title;
+        return true;
+      }
+      if (m.t === 'ownerRoster') {
+        populate(get('players'), m.players.map(p => [p.name + (p.title ? ' · ' + p.title : ''), p.id]), 'Select a player');
+        populate(get('banned'), m.banned.map(p => [p.name + ' · ' + p.reason, p.id]), 'Select a ban');
+        get('botStatus').textContent = m.bots + ' / 6 bots active in the room.';
+        return true;
+      }
+      if (m.t === 'ownerResult') {
+        get('ownerStatus').textContent = m.text;
+        if (!get('fun').hidden) net.send({ t: 'ownerRoster' });
+        return true;
+      }
       if (m.t === 'friendsOwner') {
         if (m.ok && m.token) {
           try {
@@ -220,6 +386,12 @@ const friendsUI = (() => {
         return true;
       }
       if (m.t === 'welcome') {
+        if (blocked && m.room) {
+          blocked = false;
+          get('banScreen').hidden = true;
+          clearInterval(banTimer);
+          try { sessionStorage.removeItem(banStorage); } catch {}
+        }
         get('status').textContent = m.room ? 'In room ' + m.room : 'Enter the shared room code.';
         get('rejoin').hidden = !!m.room || !profile.room;
       }
@@ -243,6 +415,10 @@ const friendsUI = (() => {
       if (!active()) return;
       if (!grounded && get('moon').checked) gorilla.velocity.y += CFG.gravity * dt * 0.7;
       if (get('hover').checked && keys.has('KeyH')) gorilla.velocity.y = CFG.gravity * dt;
+      if (get('jet').checked && keys.has('KeyJ')) {
+        gorilla.velocity.y = Math.min(10, gorilla.velocity.y + (CFG.gravity + 22) * dt);
+        walk.airUntil = clock.t + 0.12;
+      }
       if (dashPending && performance.now() >= dashReady) {
         const direction = new THREE.Vector3(-Math.sin(yaw), 0, -Math.cos(yaw));
         gorilla.velocity.x = direction.x * 12;
@@ -261,6 +437,7 @@ const friendsUI = (() => {
         fpsSince = now;
       }
       if (!active()) return;
+      renderer.domElement.style.filter = get('nightVision').checked ? 'brightness(1.8)' : '';
       const fov = Number(get('fov').value);
       if (camera.fov !== fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
       if (get('rainbow').checked) { setLocalColor(rgbHex(clock.t / 4)); rainbow = true; }

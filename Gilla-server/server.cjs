@@ -1,4 +1,6 @@
 const http = require('node:http');
+const fs = require('node:fs');
+const path = require('node:path');
 const { createHmac, randomBytes, timingSafeEqual } = require('node:crypto');
 const { WebSocketServer, WebSocket } = require('ws');
 
@@ -7,6 +9,31 @@ if (!/^[A-Z0-9]{6,8}$/.test(room)) throw Error('Set ROOM_CODE to 6–8 letters a
 const origins = new Set((process.env.ALLOWED_ORIGINS || 'https://cdn.jsdelivr.net,https://111bbbccc.github.io').split(',').map(value => value.trim()));
 const max = 10;
 const peers = new Map();
+const bots = new Map();
+let nextBotId = -1;
+const roles = new Set(['MOD', 'VIP', 'BUILDER', '']);
+const reasons = ['Harassment', 'Cheating', 'Spamming', 'Inappropriate language', 'Disrupting the room'];
+const statePath = path.resolve(process.env.MODERATION_FILE || '.friends-state.json');
+function loadModeration() {
+  try { return JSON.parse(fs.readFileSync(statePath, 'utf8')); }
+  catch (error) {
+    if (error.code === 'ENOENT') return {};
+    throw error;
+  }
+}
+const moderation = loadModeration();
+const bans = new Map(Object.entries(moderation.bans || {}));
+const playerRoles = new Map(Object.entries(moderation.roles || {}));
+function saveModeration() {
+  const now = Date.now();
+  for (const [device, ban] of bans) if (ban.until !== null && ban.until <= now) bans.delete(device);
+  fs.writeFileSync(statePath + '.tmp', JSON.stringify({ bans: Object.fromEntries(bans), roles: Object.fromEntries(playerRoles) }), { mode: 0o600 });
+  fs.renameSync(statePath + '.tmp', statePath);
+}
+function activeBan(device) {
+  const ban = bans.get(device);
+  return ban && (ban.until === null || ban.until > Date.now()) ? ban : null;
+}
 const doors = {};
 let nextId = 1;
 const ownerCode = process.env.OWNER_CODE || '';
@@ -40,7 +67,87 @@ function broadcast(message, except) {
   for (const peer of peers.values()) if (peer !== except) send(peer.ws, message);
 }
 function publicProfile(peer) {
-  return { id: peer.id, name: peer.name, color: peer.color, muted: peer.muted, title: peer.owner ? 'OWNER' : '' };
+  return {
+    id: peer.id, name: peer.name, color: peer.color, muted: peer.muted,
+    title: peer.owner ? 'OWNER' : playerRoles.get(peer.device) || '', bot: peer.bot === true
+  };
+}
+function listPlayers(peer) {
+  send(peer.ws, {
+    t: 'ownerRoster',
+    players: [...peers.values()].filter(p => p !== peer && !p.owner && /^[0-9a-f]{32}$/.test(p.device)).map(publicProfile),
+    banned: [...bans.values()].filter(b => activeBan(b.device)).map(({ id, name, until, reason }) => ({ id, name, until, reason })),
+    bots: bots.size
+  });
+}
+function removeBots(ownerId) {
+  for (const [id, bot] of bots) {
+    if (bot.ownerId !== ownerId) continue;
+    bots.delete(id);
+    broadcast({ t: 'leave', id });
+  }
+}
+function blockPeer(peer, ban) {
+  send(peer.ws, { t: 'friendsBan', reason: ban.reason, until: ban.until, duration: ban.duration });
+  leave(peer);
+  peer.ws.close(4000, 'Room ban');
+}
+function ownerAction(peer, message) {
+  if (!peer.owner || !peers.has(peer.id)) return send(peer.ws, { t: 'ownerResult', text: 'Join the room as Owner first.' });
+  const result = text => send(peer.ws, { t: 'ownerResult', text });
+  if (message.t === 'ownerRoster') return listPlayers(peer);
+  if (message.t === 'ownerBots') {
+    if (!Number.isInteger(message.count) || message.count < 0 || message.count > 6) return;
+    if (message.count && !peer.pose) return result('Move in the room before spawning bots.');
+    const available = 6 - [...bots.values()].filter(bot => bot.ownerId !== peer.id).length;
+    if (message.count > available) return result('This room has a six-bot limit.');
+    removeBots(peer.id);
+    const name = typeof message.name === 'string' ? message.name.replace(/[^a-z0-9 _-]/gi, '').trim().slice(0, 12) : '';
+    for (let i = 0; i < message.count; i++) {
+      const bot = { id: nextBotId--, name: (name || 'Orbit') + ' ' + (i + 1),
+        color: ['#a16aff', '#4fd9ca', '#ffbf75'][i % 3], muted: true, bot: true,
+        ownerId: peer.id, angle: i * Math.PI * 2 / message.count };
+      bots.set(bot.id, bot);
+      broadcast({ t: 'join', ...publicProfile(bot) });
+    }
+    return result(message.count ? 'Bots spawned for the whole room.' : 'Your bots were removed.');
+  }
+  if (message.t === 'ownerUnban') {
+    const ban = [...bans.values()].find(item => item.id === message.id && activeBan(item.device));
+    if (!ban) return result('That ban has already ended.');
+    bans.delete(ban.device);
+    try { saveModeration(); } catch { bans.set(ban.device, ban); return result('Could not save the unban.'); }
+    listPlayers(peer);
+    return result(ban.name + ' can rejoin.');
+  }
+  const target = peers.get(message.id);
+  if (!target || target === peer || target.owner || !/^[0-9a-f]{32}$/.test(target.device)) return result('Select a connected player.');
+  if (message.t === 'ownerRole') {
+    if (!roles.has(message.role)) return;
+    const previous = playerRoles.get(target.device);
+    if (message.role) playerRoles.set(target.device, message.role);
+    else playerRoles.delete(target.device);
+    try { saveModeration(); } catch {
+      if (previous) playerRoles.set(target.device, previous); else playerRoles.delete(target.device);
+      return result('Could not save the role.');
+    }
+    broadcast({ t: 'profile', ...publicProfile(target) });
+    send(target.ws, { t: 'friendsRole', title: message.role });
+    listPlayers(peer);
+    return result(message.role ? target.name + ' now has the ' + message.role + ' tag.' : 'Role removed.');
+  }
+  if (message.t === 'ownerBan') {
+    const { duration } = message;
+    if (!reasons.includes(message.reason) ||
+        (duration !== null && (!Number.isSafeInteger(duration) || duration < 1 || duration > 31_536_000))) return;
+    const ban = { id: randomBytes(8).toString('hex'), device: target.device, name: target.name,
+      reason: message.reason, duration, until: duration === null ? null : Date.now() + duration * 1000 };
+    bans.set(target.device, ban);
+    try { saveModeration(); } catch { bans.delete(target.device); return result('Could not save the ban.'); }
+    for (const connected of [...peers.values()]) if (connected.device === target.device) blockPeer(connected, ban);
+    listPlayers(peer);
+    result('Ban applied to ' + target.name + '.');
+  }
 }
 function setProfile(peer, message) {
   if (typeof message.name === 'string') peer.name = message.name.replace(/[^A-Za-z0-9 _-]/g, '').slice(0, 20) || peer.name;
@@ -51,6 +158,7 @@ function validPose(pose) {
 }
 function leave(peer) {
   if (peers.delete(peer.id)) broadcast({ t: 'leave', id: peer.id });
+  if (peer.owner) removeBots(peer.id);
   if (!peers.size) for (const key of Object.keys(doors)) delete doors[key];
 }
 function join(peer, code) {
@@ -64,16 +172,19 @@ function join(peer, code) {
   }
   const alreadyJoined = peers.has(peer.id);
   if (!alreadyJoined && peers.size >= max) return send(peer.ws, { t: 'error', msg: 'ROOM FULL' });
-  const others = [...peers.values()].filter(other => other !== peer);
+  const others = [...peers.values(), ...bots.values()].filter(other => other !== peer);
   peers.set(peer.id, peer);
   send(peer.ws, { t: 'welcome', id: peer.id, room, isPublic: false, peers: others.map(publicProfile) });
+  if (playerRoles.has(peer.device)) send(peer.ws, { t: 'friendsRole', title: playerRoles.get(peer.device) });
   for (const [i, open] of Object.entries(doors)) send(peer.ws, { t: 'door', i: Number(i), open });
   broadcast({ t: alreadyJoined ? 'profile' : 'join', ...publicProfile(peer) }, peer);
 }
 
 sockets.on('connection', (ws, req) => {
   const device = new URL(req.url, 'http://localhost').searchParams.get('d') || '';
-  const peer = { ws, id: nextId++, name: 'APE', color: '#aa7744', muted: true };
+  const peer = { ws, device, id: nextId++, name: 'APE', color: '#aa7744', muted: true };
+  const ban = activeBan(device);
+  if (ban) return blockPeer(peer, ban);
   let windowStart = Date.now(), count = 0, lastState = 0, alive = true;
   ws.on('pong', () => { alive = true; });
   const heartbeat = setInterval(() => {
@@ -91,7 +202,11 @@ sockets.on('connection', (ws, req) => {
     let message;
     try { message = JSON.parse(data.toString()); } catch { return; }
     if (!message || typeof message !== 'object') return;
+    const ban = activeBan(device);
+    if (ban) return blockPeer(peer, ban);
+    if (['ownerRoster', 'ownerRole', 'ownerBan', 'ownerUnban', 'ownerBots'].includes(message.t)) return ownerAction(peer, message);
     if (message.t === 'ownerRelease') {
+      removeBots(peer.id);
       peer.owner = false;
       if (peers.has(peer.id)) broadcast({ t: 'profile', ...publicProfile(peer) }, peer);
       return send(ws, { t: 'friendsOwner', ok: false });
@@ -101,6 +216,7 @@ sockets.on('connection', (ws, req) => {
       const signature = ownerSignature(device);
       if (message.t === 'ownerAuth') {
         peer.owner = equal(message.token, signature);
+        if (!peer.owner) removeBots(peer.id);
         if (peers.has(peer.id)) broadcast({ t: 'profile', ...publicProfile(peer) }, peer);
         return send(ws, { t: 'friendsOwner', ok: peer.owner });
       }
@@ -118,7 +234,8 @@ sockets.on('connection', (ws, req) => {
         const s = message.s;
         if (now - lastState < 30 || !s || ![s.h, s.l, s.r].every(validPose)) return;
         lastState = now;
-        broadcast({ t: 'state', id: peer.id, s: { h: s.h, l: s.l, r: s.r } }, peer);
+        peer.pose = { h: s.h, l: s.l, r: s.r };
+        broadcast({ t: 'state', id: peer.id, s: peer.pose }, peer);
         break;
       }
       case 'profile':
@@ -145,6 +262,24 @@ sockets.on('connection', (ws, req) => {
     }
   });
 });
+
+// One shared pose source, with a small update budget for Chromebooks.
+setInterval(() => {
+  const time = Date.now() / 1000;
+  for (const bot of bots.values()) {
+    const center = peers.get(bot.ownerId)?.pose?.h;
+    if (!center) continue;
+    const angle = time * 0.8 + bot.angle;
+    const x = center[0] + Math.sin(angle) * 2.6;
+    const y = center[1] + Math.sin(time * 4 + bot.angle) * 0.18;
+    const z = center[2] + Math.cos(angle) * 2.6;
+    const q = [0, Math.sin(angle / 2), 0, Math.cos(angle / 2)];
+    const h = [x, y, z, ...q];
+    const l = [x - 0.35, y - 0.25 + Math.sin(time * 5) * 0.28, z, ...q];
+    const r = [x + 0.35, y - 0.25 - Math.sin(time * 5) * 0.28, z, ...q];
+    broadcast({ t: 'state', id: bot.id, s: { h, l, r } });
+  }
+}, 125).unref();
 
 httpServer.listen(Number(process.env.PORT || 8080), '0.0.0.0', () => {
   console.log('Gilla friends server listening on port', httpServer.address().port);

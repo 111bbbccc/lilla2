@@ -11,6 +11,10 @@ function replace(from, to) {
 const menu = fs.readFileSync(path.join(__dirname, 'friends-ui.js'), 'utf8');
 replace('\nsetupTouch();\npreloadMap();', '\n' + menu + '\nsetupTouch();\npreloadMap();');
 replace('function onNet(m) {', 'function onNet(m) {\n  if (friendsUI.message(m)) return;');
+replace('async function enterGame() {', 'async function enterGame() {\n  if (friendsUI.blocked) return;');
+replace('peerFor(info.id); }', 'if (!info.bot) peerFor(info.id); }');
+replace("MODELER: ['#9dff8a', '#21b04a'] };",
+  "MODELER: ['#9dff8a', '#21b04a'], VIP: ['#ffbaff', '#bd69ff'], BUILDER: ['#adffcf', '#38c987'] };");
 replace("this.open = true; myArea = ''; if (this.wantJoin)", "this.open = true; friendsUI.connect(); myArea = ''; if (this.wantJoin)");
 replace('this.open = false; const code = e ?', 'this.open = false; friendsUI.disconnect(); const code = e ?');
 replace(" + (ownerKey() ? '&o=' + ownerKey() : '')", '');
