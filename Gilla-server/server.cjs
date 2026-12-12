@@ -1,4 +1,5 @@
 const http = require('node:http');
+const { createHmac, randomBytes, timingSafeEqual } = require('node:crypto');
 const { WebSocketServer, WebSocket } = require('ws');
 
 const room = (process.env.ROOM_CODE || '').trim().toUpperCase();
@@ -8,6 +9,16 @@ const max = 10;
 const peers = new Map();
 const doors = {};
 let nextId = 1;
+const ownerCode = process.env.OWNER_CODE || '';
+const ownerSecret = process.env.OWNER_SECRET || randomBytes(32).toString('hex');
+let lastOwnerAttempt = 0;
+function ownerSignature(device) {
+  return createHmac('sha256', ownerSecret).update('gilla-owner:' + device).digest('hex');
+}
+function equal(a, b) {
+  return typeof a === 'string' && Buffer.byteLength(a) === Buffer.byteLength(b) &&
+    timingSafeEqual(Buffer.from(a), Buffer.from(b));
+}
 
 const httpServer = http.createServer((req, res) => {
   if (!['/', '/healthz'].includes(req.url)) return res.writeHead(404).end();
@@ -19,7 +30,7 @@ httpServer.on('upgrade', (req, socket, head) => {
     socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
     return;
   }
-  sockets.handleUpgrade(req, socket, head, ws => sockets.emit('connection', ws));
+  sockets.handleUpgrade(req, socket, head, ws => sockets.emit('connection', ws, req));
 });
 
 function send(ws, message) {
@@ -60,7 +71,8 @@ function join(peer, code) {
   broadcast({ t: alreadyJoined ? 'profile' : 'join', ...publicProfile(peer) }, peer);
 }
 
-sockets.on('connection', ws => {
+sockets.on('connection', (ws, req) => {
+  const device = new URL(req.url, 'http://localhost').searchParams.get('d') || '';
   const peer = { ws, id: nextId++, name: 'APE', color: '#aa7744', muted: true };
   let windowStart = Date.now(), count = 0, lastState = 0, alive = true;
   ws.on('pong', () => { alive = true; });
@@ -79,9 +91,18 @@ sockets.on('connection', ws => {
     let message;
     try { message = JSON.parse(data.toString()); } catch { return; }
     if (!message || typeof message !== 'object') return;
+    if (message.t === 'ownerAuth' || message.t === 'ownerClaim') {
+      if (!/^[0-9a-f]{32}$/.test(device)) return send(ws, { t: 'friendsOwner', ok: false });
+      const signature = ownerSignature(device);
+      if (message.t === 'ownerAuth') return send(ws, { t: 'friendsOwner', ok: equal(message.token, signature) });
+      if (now - lastOwnerAttempt < 5000) return send(ws, { t: 'friendsOwner', ok: false, reason: 'Wait five seconds before trying again.' });
+      lastOwnerAttempt = now;
+      if (!ownerCode || !equal(message.code, ownerCode)) return send(ws, { t: 'friendsOwner', ok: false, reason: 'Code rejected or owner claims are disabled.' });
+      return send(ws, { t: 'friendsOwner', ok: true, token: signature });
+    }
     if (message.t === 'hello') { setProfile(peer, message); return join(peer, message.room); }
     if (message.t === 'room') return join(peer, message.room);
-    if (message.t === 'ping') return send(ws, { t: 'pong', online: peers.size, rooms: [], max });
+    if (message.t === 'ping') return send(ws, { t: 'pong', online: peers.size, rooms: peers.has(peer.id) ? [[room, peers.size]] : [], max });
     if (!peers.has(peer.id)) return;
     switch (message.t) {
       case 'state': {
