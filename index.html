@@ -51,6 +51,7 @@
 <script>
 // ===== Multiplayer server =====================================================================================
 // The game server is found through gillawebxr.duckdns.org (its tunnel's address is on the TXT record)
+// Optional: set this to the HTTPS origin of your compatible game server.
 window.GILLA_SERVER = '';
 window.GILLA_DISCORD = 'https://discord.gg/FbDaJEgH2s';   // where the DISCORD buttons take you
 </script>
@@ -11552,19 +11553,7 @@ function levelOf(an) { if (!an) return 0; const a = new Uint8Array(an.fftSize); 
 
 // ===== Networking
 let myId = 0, myRoom = '', myRoomPublic = true, onlineCount = 1;
-// opened from the Gilla server on this PC or Wi-Fi: talk to it directly; anywhere else (Netlify): through GILLA_SERVER
-const LOCAL_PAGE = /^(localhost|127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(location.hostname);
-let SERVER = LOCAL_PAGE ? '' : String(window.GILLA_SERVER || '').trim().replace(/\/+$/, '');
-// the game server's tunnel gets a new address each time it starts: it's kept on gillawebxr.duckdns.org's TXT record
-const SERVER_FALLBACK = SERVER; let serverAt = -1e9, serverAsk = null;
-function findServer() {
-  if (LOCAL_PAGE) return Promise.resolve();
-  if (serverAsk) return serverAsk; if (performance.now() - serverAt < 15000) return Promise.resolve(); serverAt = performance.now();
-  return (serverAsk = fetch('https://cloudflare-dns.com/dns-query?name=gillawebxr.duckdns.org&type=TXT', { headers: { accept: 'application/dns-json' }, cache: 'no-store' })
-    .then(r => r.json()).then(j => { const t = (j.Answer || []).map(a => String(a.data || '').replace(/"/g, '').trim()).find(x => /^https:\/\/[a-z0-9-]+\.trycloudflare\.com$/.test(x)); SERVER = t || SERVER_FALLBACK; })
-    .catch(() => { }).finally(() => { serverAsk = null; }));
-}
-findServer().then(() => { if (SERVER) fetch(SERVER + '/api/status', { cache: 'no-store' }).catch(() => { }); });
+const SERVER = String(window.GILLA_SERVER || '').trim().replace(/\/+$/, '');
 function deviceId() { try { let d = localStorage.getItem('gilla.device'); if (!/^[0-9a-f]{32}$/.test(d || '')) { d = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''); localStorage.setItem('gilla.device', d); } return d; } catch { return ''; } }
 function ownerKey() { try { const k = localStorage.getItem('gilla.ownerKey') || ''; return /^[0-9a-f]{48}$/.test(k) ? k : ''; } catch { return ''; } }
 const INUSE = { on: false, replaced: false };
@@ -11586,10 +11575,7 @@ function offlineNote(why) {   // (once a minute at most, and only while playing)
 }
 const net = {
   ws: null, open: false,
-  connect() {   // (where the server is now first)
-    if ((this.ws && this.ws.readyState <= 1) || this.finding) return; this.finding = true;
-    findServer().then(() => { this.finding = false; this.connectNow(); });
-  },
+  connect() { if (SERVER) this.connectNow(); },
   connectNow() {
     if (this.ws && this.ws.readyState <= 1) return;
     const url = (SERVER ? SERVER.replace(/^http/, 'ws') + '/ws' : (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws') + '?d=' + deviceId() + (ownerKey() ? '&o=' + ownerKey() : '');
@@ -11949,5 +11935,5 @@ window.gillaBoot?.onReady(() => { $('playBtn').disabled = INUSE.on; });
 setupTouch();
 preloadMap();
 </script>
-<!-- Cloudflare Pages Analytics --><script defer src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "6e8c3c0ff71a4eff975c0ea7abfcd497"}'></script><!-- Cloudflare Pages Analytics --></body>
+
 </html>
